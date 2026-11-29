@@ -54,7 +54,8 @@ html.chessbet-native #root {
   padding-top: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  overscroll-behavior-y: none;
+  /* Allow the inner iOS elastic bounce without passing it to the wrapper. */
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
 }
 html.chessbet-native #root .sticky.top-0 {
