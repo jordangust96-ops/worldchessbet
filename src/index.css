@@ -60,6 +60,12 @@ html.chessbet-native #root {
 html.chessbet-native #root .sticky.top-0 {
   top: 0;
 }
+/* Mobile toast notices are fixed to the viewport rather than the scroller. */
+@media (max-width: 639px) {
+  html.chessbet-native #root .fixed.top-0 {
+    top: var(--app-safe-top);
+  }
+}
 @media (max-width: 767px) and (orientation: portrait) {
   html.chessbet-native {
     --app-safe-top: max(env(safe-area-inset-top, 0px), 64px);
