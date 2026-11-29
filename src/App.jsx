@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useLayoutEffect } from "react";
 import { HelmetProvider } from "react-helmet-async";
 import { BrowserRouter as Router, useLocation } from "react-router-dom";
 import ScrollToTop from "@/components/ScrollToTop";
@@ -31,6 +31,11 @@ function hasBase44Session(search) {
 function ApplicationRouter() {
   const location = useLocation();
   const nativeShell = useNativeShell();
+  useLayoutEffect(() => {
+    // Presentation only: keep the native scroll surface inside the system UI.
+    document.documentElement.classList.toggle("chessbet-native", nativeShell);
+    return () => document.documentElement.classList.remove("chessbet-native");
+  }, [nativeShell]);
   const showLeanPublicLanding =
     location.pathname === "/" && !hasBase44Session(location.search);
 
