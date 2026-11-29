@@ -203,7 +203,7 @@ export default function LegalDocumentPage({ policyType }) {
             </Accordion>
 
             <p className="text-[11px] text-white/20 text-center mt-8">
-              ChessBet, Inc. — Version {config?.version}
+              Newfound Consulting, LLC · WorldChessBet — Version {config?.version}
             </p>
           </>
         )}
