@@ -25,6 +25,54 @@
   padding-right: var(--app-safe-right);
 }
 
+/* Paint the whole document, including any exposed scroll boundary. */
+html, body, #root {
+  background-color: #0a0a0a;
+}
+
+/* The current native WebView can report zero safe-area insets. Use a
+   conservative presentation fallback only inside the verified native bridge;
+   Safari, desktop browsers and installed PWAs retain their system insets.
+   A non-scrolling outer document prevents the wrapper's white rubber band.
+   All routes scroll inside the same clipped surface below the status bar. */
+html.chessbet-native {
+  --app-safe-top: max(env(safe-area-inset-top, 0px), 32px);
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.chessbet-native body {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.chessbet-native #root {
+  position: fixed;
+  inset: var(--app-safe-top) 0 0;
+  min-height: 0;
+  padding-top: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  -webkit-overflow-scrolling: touch;
+}
+html.chessbet-native #root .sticky.top-0 {
+  top: 0;
+}
+@media (max-width: 767px) and (orientation: portrait) {
+  html.chessbet-native {
+    --app-safe-top: max(env(safe-area-inset-top, 0px), 64px);
+  }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  html.chessbet-native {
+    --app-safe-top: max(env(safe-area-inset-top, 0px), 24px);
+    --app-safe-left: max(env(safe-area-inset-left, 0px), 44px);
+    --app-safe-right: max(env(safe-area-inset-right, 0px), 44px);
+  }
+}
+
 .app-page-with-nav {
   padding-bottom: calc(6rem + var(--app-safe-bottom));
 }
