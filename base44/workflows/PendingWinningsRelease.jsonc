@@ -5,7 +5,7 @@
       "trigger_type": "scheduled",
       "events": [],
       "schedule_mode": "recurring",
-      "cron_expression": "*/5 * * * *",
+      "cron_expression": "*/15 * * * *",
       "one_time_date": null,
       "timezone": "UTC",
       "interval_value": null,
@@ -41,5 +41,5 @@
     ]
   },
   "name": "Pending Winnings Release Sweep",
-  "description": "Every 5 minutes, releases winner payouts whose 24-hour contest reporting window has passed with no report filed and no open Fair Play / settlement flag, moving them from Held to Available Balance."
+  "description": "Every 15 minutes, releases winner payouts whose 24-hour contest reporting window has passed with no report filed and no open Fair Play / settlement flag, moving them from Held to Available Balance."
 }
