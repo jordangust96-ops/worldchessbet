@@ -39,7 +39,14 @@ Deno.serve(async (req) => {
 
     stage = 'read_journal';
     const batches = await allLedgerRows(base44.asServiceRole.entities.LedgerJournalBatch, { launch_epoch: 2 }, 'created_at');
-    const snapshot = await allLedgerRows(base44.asServiceRole.entities.LedgerEntry, { launch_epoch: 2 });
+    // Bulk inserts can share created_date at the page boundary. Use the
+    // unique ID so offset pages cannot reorder tied rows under the lease.
+    stage = 'read_projection';
+    const snapshot = await allLedgerRows(base44.asServiceRole.entities.LedgerEntry, { launch_epoch: 2 }, 'id');
+    if (snapshot.some((entry, index) => typeof entry.id !== 'string' || !entry.id ||
+      (index > 0 && snapshot[index - 1].id >= entry.id))) {
+      throw new Error('ledger_projection_page_order_invalid');
+    }
     const entriesByGroup = new Map();
     for (const entry of snapshot) {
       const rows = entriesByGroup.get(entry.ledger_group_id) || [];
