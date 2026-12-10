@@ -113,7 +113,7 @@ const upsertSrc = await read('base44/functions/upsertJurisdictionInterest/entry.
 ok(/base44\.auth\.me\(\)/.test(upsertSrc), 'upsert derives identity from auth.me()');
 ok(/user\.id/.test(upsertSrc) && /user\.email/.test(upsertSrc), 'upsert uses authenticated user id + email');
 ok(!/body\?\.(user_id|email)/.test(upsertSrc), 'upsert never reads recipient identity from the body');
-ok(/filter\(\s*\{\s*user_id:\s*user\.id,\s*is_active:\s*true\s*\}/.test(upsertSrc), 'upsert filters existing active preference by user_id');
+ok(/filter\(\s*\{\s*user_id:\s*user\.id,\s*is_active:\s*true,\s*launch_epoch:\s*2\s*\}/.test(upsertSrc), 'upsert filters active preferences by the caller and current launch epoch');
 ok(/is_active:\s*false/.test(upsertSrc), 'upsert deactivates stale duplicates');
 ok(/isValidIsoCountry/.test(upsertSrc), 'upsert validates ISO country');
 ok(/isValidUsRegion/.test(upsertSrc), 'upsert validates US region');
@@ -126,6 +126,8 @@ ok(!/Email|SendEmail|emailTemplate/.test(upsertSrc), 'upsert NEVER sends email o
 const entitySrc = await read('base44/entities/JurisdictionInterest.jsonc');
 const entity = JSON.parse(entitySrc);
 eq(entity.name, 'JurisdictionInterest', 'entity name');
+eq(entity.properties.launch_epoch.type, 'integer', 'live data schema declares the epoch written by the upsert');
+ok(!/(processing_claimed_at|notified_at|last_failed_at):\s*null/.test(upsertSrc), 'upsert does not submit null for optional date-time fields');
 const required = ['user_id', 'email', 'selected_country_code', 'selected_country_name', 'consent_at', 'source', 'status'];
 ok(required.every((f) => entity.required.includes(f)), 'required fields present');
 const props = Object.keys(entity.properties);
@@ -214,6 +216,8 @@ ok(optInSrc.includes('ISO_COUNTRIES'), 'opt-in lists all ISO countries');
 ok(optInSrc.includes('US_REGIONS'), 'opt-in lists all US regions');
 ok(!/<input[^>]*type=["']email["']/.test(optInSrc), 'opt-in never renders a free-form email input');
 ok(optInSrc.includes('upsertJurisdictionInterest'), 'opt-in calls the upsert function');
+ok(optInSrc.includes('onSubmit={handleSubmit}') && !/Confirm location|Save preference|Please confirm/.test(optInSrc), 'one form submits the preference without a second confirmation');
+ok(optInSrc.includes('data?.ok !== true'), 'success requires an explicit save acknowledgement');
 ok(/export default function JurisdictionWaitlistOptIn\(\s*\{\s*userEmail\s*[,}]/.test(optInSrc), 'opt-in takes userEmail prop (not a free-form field)');
 
 // JurisdictionPanel demand section present (admin aggregate).
