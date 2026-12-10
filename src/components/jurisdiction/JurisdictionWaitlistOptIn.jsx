@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { Mail, Check } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -17,217 +17,128 @@ import {
   getRegionName,
 } from "@/lib/jurisdictionRegions";
 
-// Opt-in for the blocked-jurisdiction waitlist. Shown ONLY by
-// DepositLocationStep when the jurisdiction response positively determined
-// the authenticated user is outside the approved jurisdictions (status
-// "blocked", enforcement on, no anonymizer). Never shown for VPN/proxy,
-// provider errors, unknown/missing location, or disabled enforcement.
-//
-// Uses the authenticated user's account email for delivery (no free-form email
-// field is requested or displayed as editable input). Country selector lists
-// all ISO countries; U.S. state selector (required) lists all 50 states plus
-// the District of Columbia. Confirms the selected location before saving and
-// gives clear success, validation, and safe retryable error states.
+const saveErrors = {
+  sign_in_required: "Please sign in again to save your notification preference.",
+  account_email_missing: "Add an email to your ChessBet account before signing up.",
+  invalid_location: "Please select a valid location.",
+  location_already_available: "Paid contests are already available in that location.",
+  notification_processing: "Your previous notification is being processed. Please try again shortly.",
+};
+
+const saveError = "We couldn't save your notification preference. Please try again.";
 
 export default function JurisdictionWaitlistOptIn({ userEmail, initialCountry = "", initialRegion = "" }) {
-  const [phase, setPhase] = useState("ask"); // ask | form | confirm | saving | success | error | declined
-  const [country, setCountry] = useState(ISO_COUNTRIES.some(c => c.code === initialCountry) ? initialCountry : "");
-  const [region, setRegion] = useState(initialCountry === "US" && US_REGIONS.some(r => r.code === initialRegion) ? initialRegion : "");
-  const [validationError, setValidationError] = useState("");
-  const [submitError, setSubmitError] = useState("");
-
-  const usSelected = country === "US";
-
-  const locationSummary = useMemo(() => {
-    if (!country) return "";
-    const cName = getCountryName(country) || country;
-    if (usSelected) {
-      const rName = (region && (getRegionName(region) || region)) || "";
-      return rName ? `${rName}, ${cName}` : cName;
-    }
-    return cName;
-  }, [country, region, usSelected]);
-
-  function validate() {
-    if (!country) return "Please select your country.";
-    if (usSelected && !region) return "Please select your U.S. state.";
-    return "";
-  }
-
-  function handleYes() {
-    setValidationError("");
-    setPhase("form");
-  }
-  function handleNo() {
-    setPhase("declined");
-  }
-  function backToForm() {
-    setPhase("form");
-  }
-  function handleConfirm() {
-    const err = validate();
-    if (err) {
-      setValidationError(err);
-      return;
-    }
-    setValidationError("");
-    setPhase("confirm");
-  }
-  async function handleSave() {
-    setSubmitError("");
-    setPhase("saving");
-    try {
-      const res = await base44.functions.invoke("upsertJurisdictionInterest", {
-        selectedCountryCode: country,
-        selectedRegionCode: usSelected ? region : "",
-      });
-      const data = res?.data ?? res;
-      if (data?.error) throw new Error(data.error);
-      setPhase("success");
-    } catch (e) {
-      setSubmitError(e?.message || "We couldn't save your preference. Please try again.");
-      setPhase("error");
-    }
-  }
-
+  const [country, setCountry] = useState(ISO_COUNTRIES.some(option => option.code === initialCountry) ? initialCountry : "");
+  const [region, setRegion] = useState(initialCountry === "US" && US_REGIONS.some(option => option.code === initialRegion) ? initialRegion : "");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedLocation, setSavedLocation] = useState("");
+  const submitting = useRef(false);
+  const isUnitedStates = country === "US";
   const cardClass = "w-full rounded-2xl border border-border bg-card/60 p-4 text-left";
 
-  if (phase === "success") {
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (submitting.current) return;
+    if (!country || (isUnitedStates && !region)) {
+      setError(country ? "Select your U.S. state." : "Select your country.");
+      return;
+    }
+
+    submitting.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      const response = await base44.functions.invoke("upsertJurisdictionInterest", {
+        selectedCountryCode: country,
+        selectedRegionCode: isUnitedStates ? region : "",
+      });
+      const data = response?.data ?? response;
+      if (data?.ok !== true) {
+        setError(saveErrors[data?.error] || saveError);
+        return;
+      }
+      setSavedLocation(isUnitedStates ? getRegionName(region) : getCountryName(country));
+    } catch (requestError) {
+      setError(saveErrors[requestError?.response?.data?.error] || saveError);
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  }
+
+  if (savedLocation) {
     return (
-      <div className={cardClass}>
+      <div className={cardClass} role="status">
         <div className="mb-2 flex items-center gap-2 text-primary">
-          <Check className="h-4 w-4" />
-          <span className="text-sm font-semibold text-foreground">You're on the list</span>
+          <Check className="h-4 w-4" aria-hidden="true" />
+          <span className="text-sm font-semibold text-foreground">You’re on the list</span>
         </div>
-        <p className="font-body text-sm text-muted-foreground">
-          Thanks — we'll email <span className="text-foreground">{userEmail || "you"}</span> if real-money play becomes available in your selected location.
+        <p className="text-sm text-muted-foreground">
+          We’ll email you if paid contests become available in {savedLocation}.
         </p>
       </div>
     );
   }
-
-  if (phase === "error") {
-    return (
-      <div className={cardClass}>
-        <p className="font-body text-sm text-destructive mb-3">{submitError}</p>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={backToForm}>Edit selection</Button>
-          <Button variant="default" size="sm" onClick={handleSave}>Try again</Button>
-        </div>
-      </div>
-    );
-  }
-
-  if (phase === "declined") {
-    return (
-      <div className={cardClass}>
-        <p className="font-body text-sm text-muted-foreground mb-1">
-          No problem. You can opt in any time you're asked.
-        </p>
-        <Button variant="link" className="px-0" onClick={() => setPhase("ask")}>Notify me instead</Button>
-      </div>
-    );
-  }
-
-  if (phase === "ask") {
-    return (
-      <section className={cardClass} aria-label="Jurisdiction availability notifications">
-        <p className="text-base font-semibold text-foreground">Get notified when ChessBet becomes available</p>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">Choose your jurisdiction and opt in to an email if it becomes approved for real-money play.</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="default" onClick={handleYes}>Notify me</Button>
-          <Button variant="outline" onClick={handleNo}>Not now</Button>
-        </div>
-      </section>
-    );
-  }
-
-  // form | confirm | saving share one shell.
-  const readOnly = phase === "saving" || phase === "confirm";
 
   return (
-    <div className={cardClass}>
-      <div className="space-y-4">
+    <form className={cardClass} aria-labelledby="jurisdiction-notification-title" onSubmit={handleSubmit}>
+      <p id="jurisdiction-notification-title" className="font-semibold text-foreground">
+        Get notified when ChessBet becomes available
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label htmlFor="ji-country" className="text-xs uppercase tracking-wider text-muted-foreground">
-            Country
-          </Label>
+          <Label htmlFor="ji-country">Country</Label>
           <Select
             value={country}
-            onValueChange={(v) => {
-              setCountry(v);
+            disabled={saving}
+            onValueChange={(value) => {
+              setCountry(value);
               setRegion("");
-              setValidationError("");
+              setError("");
             }}
-            disabled={readOnly}
           >
             <SelectTrigger id="ji-country">
               <SelectValue placeholder="Select your country" />
             </SelectTrigger>
             <SelectContent>
-              {ISO_COUNTRIES.map((c) => (
-                <SelectItem key={c.code} value={c.code}>{c.name}</SelectItem>
+              {ISO_COUNTRIES.map(({ code, name }) => (
+                <SelectItem key={code} value={code}>{name}</SelectItem>
               ))}
             </SelectContent>
           </Select>
         </div>
 
-        {usSelected && (
+        {isUnitedStates && (
           <div className="space-y-2">
-            <Label htmlFor="ji-region" className="text-xs uppercase tracking-wider text-muted-foreground">
-              U.S. State
-            </Label>
+            <Label htmlFor="ji-region">U.S. state</Label>
             <Select
               value={region}
-              onValueChange={(v) => {
-                setRegion(v);
-                setValidationError("");
+              disabled={saving}
+              onValueChange={(value) => {
+                setRegion(value);
+                setError("");
               }}
-              disabled={readOnly}
             >
               <SelectTrigger id="ji-region">
                 <SelectValue placeholder="Select your state" />
               </SelectTrigger>
               <SelectContent>
-                {US_REGIONS.map((r) => (
-                  <SelectItem key={r.code} value={r.code}>{r.name}</SelectItem>
+                {US_REGIONS.map(({ code, name }) => (
+                  <SelectItem key={code} value={code}>{name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
         )}
-
-        <div className="flex items-start gap-2 text-xs text-muted-foreground">
-          <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-          <span>
-            We'll use <span className="text-foreground">{userEmail || "your account email"}</span> for this notification.
-          </span>
-        </div>
-
-        {validationError && <p className="text-xs text-destructive">{validationError}</p>}
-
-        {phase === "form" && (
-          <div className="flex items-center justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setPhase("ask")}>Back</Button>
-            <Button variant="default" size="sm" onClick={handleConfirm}>Confirm location</Button>
-          </div>
-        )}
-
-        {phase === "confirm" && (
-          <div className="space-y-3">
-            <p className="text-xs text-muted-foreground">
-              Please confirm: we'll notify <span className="text-foreground">{userEmail || "you"}</span> when ChessBet becomes available in{" "}
-              <span className="text-foreground">{locationSummary}</span>.
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={backToForm}>Edit</Button>
-              <Button variant="default" size="sm" onClick={handleSave}>Save preference</Button>
-            </div>
-          </div>
-        )}
-
-        {phase === "saving" && <p className="text-xs text-muted-foreground">Saving…</p>}
       </div>
-    </div>
+      <p className="mt-3 break-words text-sm text-muted-foreground">
+        We’ll email <span className="text-foreground">{userEmail || "your account address"}</span> if paid contests open in the location you select.
+      </p>
+      {error && <p className="mt-2 text-sm text-red-300" role="alert">{error}</p>}
+      <Button type="submit" size="sm" className="mt-3" disabled={saving}>
+        {saving ? "Saving…" : "Notify me"}
+      </Button>
+    </form>
   );
 }
