@@ -9,6 +9,9 @@ import LegalSection from "@/components/profile/LegalSection";
 import MyRatingSection from "@/components/profile/MyRatingSection";
 import DeleteAccountButton from "@/components/profile/DeleteAccountButton";
 import AccountDeletionPanel from "@/components/profile/AccountDeletionPanel";
+import PushNotificationPreferences from "@/components/profile/PushNotificationPreferences";
+import { isInsetNativeShell } from "@/lib/nativeShell";
+import useNativeShell from "@/lib/useNativeShell";
 import AdminToolsSection from "@/components/profile/AdminToolsSection";
 import FoundingPlayerBadge from "@/components/profile/FoundingPlayerBadge";
 import SoundToggle from "@/components/play/SoundToggle";
@@ -16,6 +19,8 @@ import { clearMfaVerified } from "@/lib/mfaSession";
 import { getStoredSoundPreference, playGameSound, storeSoundPreference } from "@/lib/gameSounds";
 
 export default function Profile() {
+  const nativeShell = useNativeShell();
+  const newMobileLayout = nativeShell && isInsetNativeShell();
   const [user, setUser] = useState(null);
   const [stats, setStats] = useState({ played: 0, won: 0, lost: 0, winRate: 0 });
   const [chessUsername, setChessUsername] = useState("");
@@ -262,6 +267,7 @@ export default function Profile() {
         <div className="space-y-2">
           <p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-white/35">Preferences</p>
           <SoundToggle enabled={soundEnabled} onChange={handleSoundChange} disabled={savingSound} />
+          {newMobileLayout && user && <PushNotificationPreferences key={user.id} user={user} />}
         </div>
 
         {/* Help & activity */}
@@ -302,8 +308,14 @@ export default function Profile() {
           Sign Out
         </Button>
 
-        <AccountDeletionPanel />
-        <DeleteAccountButton onClosed={handleLogout} />
+        {newMobileLayout ? (
+          <AccountDeletionPanel compact onClosed={handleLogout} />
+        ) : (
+          <>
+            <AccountDeletionPanel />
+            <DeleteAccountButton onClosed={handleLogout} />
+          </>
+        )}
       </motion.div>
     </div>);
 
