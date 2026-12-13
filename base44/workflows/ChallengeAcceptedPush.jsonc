@@ -1,0 +1,40 @@
+{
+  "name": "Challenge Accepted Push",
+  "description": "Send a targeted iOS pilot alert for a new challenge accepted event.",
+  "trigger": {
+    "config": {
+      "trigger_type": "entity",
+      "entity_name": "Match",
+      "events": [
+        "update"
+      ]
+    },
+    "condition": "${ .trigger.old_data.status == \"searching\" and .trigger.data.status == \"preparing\" and .trigger.data.challenge_version == 1 and .trigger.data.launch_epoch == 2 }"
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "challenge_accepted_push",
+      "version": "1.0.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "dispatch_push": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "dispatchChessBetPush",
+            "args": {
+              "kind": "challenge_accepted",
+              "recordId": "${ .trigger.entity_id }"
+            }
+          },
+          "then": "end",
+          "x-base44": {
+            "title": "Dispatch pilot push"
+          }
+        }
+      }
+    ]
+  }
+}
