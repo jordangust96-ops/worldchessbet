@@ -80,6 +80,14 @@ html.chessbet-native #root .sticky.top-0 {
   }
 }
 
+/* The newer wrapper already insets the WebView. Use only insets WebKit
+   still reports so portrait and landscape do not reserve the safe area twice. */
+html.chessbet-native.chessbet-native-inset {
+  --app-safe-top: env(safe-area-inset-top, 0px);
+  --app-safe-left: env(safe-area-inset-left, 0px);
+  --app-safe-right: env(safe-area-inset-right, 0px);
+}
+
 .app-page-with-nav {
   padding-bottom: calc(6rem + var(--app-safe-bottom));
 }
