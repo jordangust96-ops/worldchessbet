@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { base44 } from "@/api/base44Client";
 
-export default function DeleteAccountButton({ onClosed }) {
+export default function DeleteAccountButton({ onClosed, compact = false }) {
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState("");
 
@@ -43,10 +43,10 @@ export default function DeleteAccountButton({ onClosed }) {
           className="w-full h-12 rounded-2xl text-white/30 hover:text-red-400 hover:bg-red-500/5 font-medium"
         >
           <Trash2 size={16} className="mr-2" />
-          Close Account
+          {compact ? "Close account and settle balance" : "Close Account"}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <AlertDialogContent className={compact ? "max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl" : undefined}>
         <AlertDialogHeader>
           <AlertDialogTitle>Close your account?</AlertDialogTitle>
           <AlertDialogDescription>
