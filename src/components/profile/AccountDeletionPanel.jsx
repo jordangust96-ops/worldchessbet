@@ -151,8 +151,8 @@ export default function AccountDeletionPanel({ compact = false, onClosed }) {
   return (
     <section className="space-y-3 rounded-2xl border border-white/10 bg-white/[0.025] p-5">
       <h2 className="text-base font-semibold text-white">Delete account and personal data</h2>
-      <p className="text-sm leading-6 text-white/60">Support reviews financial and compliance obligations before completing deletion.</p>
-      <p className="text-xs leading-5 text-white/55">{timing} {effects}</p>
+      <p className="text-sm leading-6 text-white/60">Request deletion of your ChessBet account and personal data we are not required to keep. Support reviews financial and compliance obligations before completing deletion.</p>
+      <p className="text-xs leading-5 text-white/45">We aim to complete requests within 30 days and will explain any additional time needed. Transaction, identity, authorization and dispute records may need to remain under applicable legal or processing requirements. Active games, pending transfers and holds are not cancelled or bypassed by a deletion request. Your account remains accessible while the request is reviewed.</p>
       {requestDetails}
       {errorMessage}
       <div className="flex flex-wrap gap-2">
