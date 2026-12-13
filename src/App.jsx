@@ -10,6 +10,7 @@ const AuthenticatedApplication = lazy(() => import("@/AuthenticatedApplication")
 
 import LoadingScreen from "@/components/LoadingScreen";
 import useNativeShell from "@/lib/useNativeShell";
+import { isInsetNativeShell } from "@/lib/nativeShell";
 const Login = lazy(() => import("@/pages/Login"));
 
 function hasBase44Session(search) {
@@ -33,8 +34,10 @@ function ApplicationRouter() {
   const nativeShell = useNativeShell();
   useLayoutEffect(() => {
     // Presentation only: keep the native scroll surface inside the system UI.
-    document.documentElement.classList.toggle("chessbet-native", nativeShell);
-    return () => document.documentElement.classList.remove("chessbet-native");
+    const classes = document.documentElement.classList;
+    classes.toggle("chessbet-native", nativeShell);
+    classes.toggle("chessbet-native-inset", nativeShell && isInsetNativeShell());
+    return () => classes.remove("chessbet-native", "chessbet-native-inset");
   }, [nativeShell]);
   const showLeanPublicLanding =
     location.pathname === "/" && !hasBase44Session(location.search);
