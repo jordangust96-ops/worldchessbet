@@ -1,5 +1,13 @@
 {
   "properties": {
+    "match_push_enabled": {
+      "type": "boolean",
+      "description": "Player preference for challenge-accepted mobile push alerts."
+    },
+    "wallet_push_enabled": {
+      "type": "boolean",
+      "description": "Player preference for deposit-ready mobile push alerts."
+    },
     "role": {
       "type": "string",
       "description": "The role of the user in the app",
