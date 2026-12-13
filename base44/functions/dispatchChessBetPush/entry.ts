@@ -10,11 +10,13 @@ const events = {
     recipientsEnv: 'CHESSBET_CHALLENGE_PUSH_RECIPIENTS',
     enabledEnv: 'CHESSBET_CHALLENGE_PUSH_ENABLED',
     entity: 'Match',
+    preference: 'match_push_enabled',
   },
   deposit_ready: {
     recipientsEnv: 'CHESSBET_DEPOSIT_PUSH_RECIPIENTS',
     enabledEnv: 'CHESSBET_DEPOSIT_PUSH_ENABLED',
     entity: 'WalletTransaction',
+    preference: 'wallet_push_enabled',
   },
 } as const;
 
@@ -90,9 +92,10 @@ Deno.serve(async (req) => {
     const candidate = messageFor(kind, record, Date.now());
     if (!candidate || !allowedRecipients.has(candidate.user_id)) return skipped('not_eligible');
     const recipient = await service.entities.User.get(candidate.user_id);
-    if (!recipient || ['closed', 'suspended'].includes(recipient.account_state)) {
+    if (!recipient || recipient.disabled === true || ['closed', 'suspended'].includes(recipient.account_state)) {
       return skipped('recipient_unavailable');
     }
+    if (recipient[config.preference] === false) return skipped('preference_off');
 
     const eventKey = `native-push:${kind}:${recordId}`;
     const owner = crypto.randomUUID();
