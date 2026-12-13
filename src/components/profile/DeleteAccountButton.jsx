@@ -46,7 +46,7 @@ export default function DeleteAccountButton({ onClosed, compact = false }) {
           {compact ? "Close account and settle balance" : "Close Account"}
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent className={compact ? "max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl" : undefined}>
+      <AlertDialogContent className={compact ? "max-h-[85dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-2xl" : undefined}>
         <AlertDialogHeader>
           <AlertDialogTitle>Close your account?</AlertDialogTitle>
           <AlertDialogDescription>

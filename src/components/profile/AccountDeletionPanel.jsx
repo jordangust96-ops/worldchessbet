@@ -105,7 +105,7 @@ export default function AccountDeletionPanel({ compact = false, onClosed }) {
           </Button>
         )}
       </AlertDialogTrigger>
-      <AlertDialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl">
+      <AlertDialogContent className="max-h-[85dvh] w-[calc(100%_-_2rem)] overflow-y-auto rounded-2xl">
         <AlertDialogHeader className="text-left">
           <AlertDialogTitle>{compact ? "Close your account?" : "Request account deletion?"}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -139,7 +139,7 @@ export default function AccountDeletionPanel({ compact = false, onClosed }) {
         {compact && (
           <div className="space-y-2 border-t border-white/10 pt-3">
             {help}
-            <DeleteAccountButton onClosed={onClosed} compact />
+            {!busy && <DeleteAccountButton onClosed={onClosed} compact />}
           </div>
         )}
       </AlertDialogContent>
