@@ -1,0 +1,40 @@
+{
+  "name": "Deposit Ready Push",
+  "description": "Send a targeted iOS pilot alert for a new deposit ready event.",
+  "trigger": {
+    "config": {
+      "trigger_type": "entity",
+      "entity_name": "WalletTransaction",
+      "events": [
+        "update"
+      ]
+    },
+    "condition": "${ .trigger.data.type == \"deposit\" and .trigger.data.launch_epoch == 2 and .trigger.data.status == \"completed\" and .trigger.old_data.deposit_hold_status == \"held\" and .trigger.data.deposit_hold_status == \"released\" and .trigger.data.source_event == \"deposit_availability_release\" }"
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "deposit_ready_push",
+      "version": "1.0.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "dispatch_push": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "dispatchChessBetPush",
+            "args": {
+              "kind": "deposit_ready",
+              "recordId": "${ .trigger.entity_id }"
+            }
+          },
+          "then": "end",
+          "x-base44": {
+            "title": "Dispatch pilot push"
+          }
+        }
+      }
+    ]
+  }
+}
