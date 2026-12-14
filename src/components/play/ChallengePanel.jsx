@@ -45,7 +45,7 @@ export default function ChallengePanel({ inviteCode:providedInviteCode, embedded
   const free=card?.playMode==='free';
   const creator = view?.role === 'player1';
   const open = card?.status === 'open';
-  const bankSetup = !free && open && stage === 'setup' && readiness?.code === 'bank_required';
+  const walletSetup = !free && open && stage === 'setup' && walletCodes.includes(readiness?.code);
   const creatorReady = card?.creatorPresenceRequired === false || (card?.creatorReady && Date.parse(card.creatorReadyUntil || '') > now);
   const shareUrl = `${window.location.origin}${path}`;
   const setupCopy = readiness?.code === 'check_failed'
@@ -218,14 +218,14 @@ export default function ChallengePanel({ inviteCode:providedInviteCode, embedded
             <div className="flex items-start gap-3">
               <CircleAlert size={20} className="mt-0.5 shrink-0 text-[#E5CA7A]" />
               <div className="space-y-1">
-                {!bankSetup && <p className="text-xs font-semibold uppercase tracking-widest text-[#C9A84C]">Can’t accept yet</p>}
+                {!walletSetup && <p className="text-xs font-semibold uppercase tracking-widest text-[#C9A84C]">Can’t accept yet</p>}
                 <h2 className="text-lg font-bold">{setupCopy.title}</h2>
                 <p className="text-sm leading-relaxed text-white/65">{setupCopy.detail}</p>
               </div>
             </div>
             {readiness?.code === 'funds_required' && readiness?.availableBalance != null && <div className="flex justify-between rounded-xl bg-black/20 px-3 py-2 text-sm"><span className="text-white/55">Available now</span><span className="font-semibold">{usd(readiness.availableBalance)} of {usd(card.totalRequired)}</span></div>}
             {readiness?.code === 'check_failed' ? <Button onClick={begin} disabled={Boolean(busy)} className="h-12 w-full rounded-xl gold-gradient text-black font-bold">Try again</Button> : walletCodes.includes(readiness?.code) ? <Button onClick={fund} disabled={Boolean(busy)} className="h-12 w-full rounded-xl gold-gradient text-black font-bold">{setupCopy.action}</Button> : <Link to="/play" className="block text-center font-semibold text-[#C9A84C]">Return to Play</Link>}
-            {!bankSetup && <>
+            {!walletSetup && <>
               <p className="text-center text-xs leading-relaxed text-white/45">The challenge stays open, and another eligible player may accept first.</p>
               {readiness?.code !== 'check_failed' && <button onClick={begin} className="w-full py-1 text-sm font-medium text-[#E5CA7A]">I’ve completed this — check again</button>}
             </>}
@@ -244,13 +244,13 @@ export default function ChallengePanel({ inviteCode:providedInviteCode, embedded
             <p className="text-sm text-white/55">Create your own challenge or find another opponent.</p>
             <Link to="/play" className="block font-semibold text-[#C9A84C]">Create a Challenge →</Link><Link to="/play?mode=public" className="block text-sm text-white/55">Find an Opponent</Link></div>}
           {open && creator && <button disabled={Boolean(busy)} onClick={()=>withAction('cancel',async()=>{ await challengeRequest('cancel',{inviteCode}); await refresh(); await onChanged?.(); })} className="w-full py-2 text-sm text-white/45 hover:text-red-300">Cancel Open Challenge</button>}
-          {open && !bankSetup && <p className="text-center text-xs text-white/35">Expires {new Date(card.expiresAt).toLocaleString()}</p>}
+          {open && !walletSetup && <p className="text-center text-xs text-white/35">Expires {new Date(card.expiresAt).toLocaleString()}</p>}
         </section>
-        {!free && !bankSetup && <details className="text-xs leading-relaxed text-white/50"><summary className="cursor-pointer text-center">Fees & eligibility</summary><p className="mt-3">The winner receives both entry amounts. The service fee is separate and returned if there is no decisive result. Settlement and winnings-release rules apply.</p><p className="mt-2">Money play requires account, identity and location eligibility, a verified bank, and available funds. Pending deposits cannot be used.</p></details>}
+        {!free && !walletSetup && <details className="text-xs leading-relaxed text-white/50"><summary className="cursor-pointer text-center">Fees & eligibility</summary><p className="mt-3">The winner receives both entry amounts. The service fee is separate and returned if there is no decisive result. Settlement and winnings-release rules apply.</p><p className="mt-2">Money play requires account, identity and location eligibility, a verified bank, and available funds. Pending deposits cannot be used.</p></details>}
       </> : <div className="rounded-2xl border border-white/10 p-6"><h1 className="text-xl font-bold">{error ? "Unable to load challenge" : "Challenge unavailable"}</h1><button onClick={() => { setLoading(true); refresh(); }} className="mt-4 block font-semibold text-[#C9A84C]">Try again</button><Link to="/play" className="mt-4 inline-block text-[#C9A84C]">Create your own challenge</Link></div>}
       {error && <p role="alert" className="whitespace-pre-line rounded-xl border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-300">{error}</p>}
       {message && <p role="status" className="flex items-start gap-2 rounded-xl bg-white/5 p-3 text-sm text-[#E5CA7A]"><Check size={16} className="mt-0.5 shrink-0" />{message}</p>}
-      {!free && !bankSetup && <div className="flex justify-center gap-5 text-xs text-white/40"><Link to="/official-rules">Official Rules</Link><Link to="/fair-play-integrity">Fair Play</Link><Link to="/terms-of-service">Terms</Link></div>}
+      {!free && !walletSetup && <div className="flex justify-center gap-5 text-xs text-white/40"><Link to="/official-rules">Official Rules</Link><Link to="/fair-play-integrity">Fair Play</Link><Link to="/terms-of-service">Terms</Link></div>}
     </div>
   </Container>;
 }

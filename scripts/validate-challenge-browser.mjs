@@ -168,7 +168,8 @@ try{
     await page.getByRole('button',{name:'Accept Challenge',exact:true}).click();
     await page.getByRole('heading',{name:'Add funds to accept'}).waitFor();checks++;
     assert.equal(await page.evaluate(()=>window.__challengeQA.calls.filter(c=>c.body.action==='accept').length),0);checks++;
-    await page.getByText('The challenge stays open, and another eligible player may accept first.',{exact:true}).waitFor();checks++;
+    assert.equal(await page.getByText('The challenge stays open, and another eligible player may accept first.',{exact:true}).count(),0);checks++;
+    assert.equal(await page.getByText('Fees & eligibility',{exact:true}).count(),0);checks++;
     await page.getByRole('button',{name:'Add Funds in Wallet',exact:true}).waitFor();checks++;
     assert.equal(await page.getByText(/Money play requires account/).count(),0);checks++;
   });
