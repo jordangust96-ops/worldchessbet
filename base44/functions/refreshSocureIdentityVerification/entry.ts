@@ -8,6 +8,8 @@ import { acquireUserWalletLock, releaseUserWalletLock } from '../../shared/seaml
 
 // Authenticated recovery of an EXISTING evaluation. Never starts a paid evaluation,
 // trusts a browser-supplied result, changes another player, or touches bank/money records.
+import { recordSocureDiagnostic, socureDiagnosticSurface } from '../../shared/socureDiagnostics.ts';
+
 Deno.serve(async req => {
   let userId = '', owner = '', stage = 'authentication', verificationId = '', timing = '';
   let service;
@@ -18,8 +20,11 @@ Deno.serve(async req => {
     const caller = await base44.auth.me().catch(() => null);
     if (!caller) return Response.json({error:'Unauthorized'}, {status:401});
     userId = caller.id;
+    const body = await req.json().catch(() => ({}));
+    const hostedReturn = body?.diagnostic_hosted_return === true;
     const initial = await base44.asServiceRole.entities.User.get(userId);
-    if (await hasVerifiedIdentity(base44, initial)) return Response.json({status:'verified'});
+    const alreadyVerified = await hasVerifiedIdentity(base44, initial);
+    if (alreadyVerified && !hostedReturn) return Response.json({status:'verified'});
     if (initial.identity_verification_provider !== 'socure') return Response.json({status:'not_started'});
     owner = crypto.randomUUID();
     if (!await acquireUserWalletLock(userId, owner)) {
@@ -35,6 +40,12 @@ Deno.serve(async req => {
         !row.provider_evaluation_id || current.identity_verification_provider !== 'socure' ||
         ![row.provider_evaluation_id,row.request_id].includes(current.identity_provider_reference))
       return Response.json({status:'not_started'});
+    if (hostedReturn && Date.now() - Date.parse(row.requested_at || '') < 2 * 60 * 60 * 1000)
+      await recordSocureDiagnostic(base44, {
+        userId, verificationId, event: 'hosted_return', status: 'observed',
+        stage: 'wallet_return_marker', surface: socureDiagnosticSurface(body?.diagnostic_surface),
+      }).catch(() => {});
+    if (alreadyVerified) return Response.json({status:'verified'});
     // Repair a previously persisted result if the User projection failed afterward.
     const retained = row.provider_report_source === 'socure_api' &&
       row.provider_result_reference === row.provider_evaluation_id &&
@@ -68,6 +79,9 @@ Deno.serve(async req => {
           if (latestUser.identity_verification_provider === 'socure' &&
               [row.provider_evaluation_id,row.request_id].includes(latestUser.identity_provider_reference))
             await base44.asServiceRole.entities.User.update(userId,{identity_verification_status:'expired'});
+          await recordSocureDiagnostic(base44, {
+            userId, verificationId, event: 'sync', status: 'expired', stage: 'wallet_refresh',
+          }).catch(() => {});
           return Response.json({status:'expired',can_retry:true});
         }
         await base44.asServiceRole.entities.SocureIdentityVerification.update(row.id,
@@ -117,12 +131,18 @@ Deno.serve(async req => {
       ...(!['suspended','closed'].includes(latest.account_state)?
         {account_state:row.status === 'verified'?'verified':'provisional'}:{}),
     });
+    await recordSocureDiagnostic(base44, {
+      userId, verificationId, event: 'sync', status: row.status, stage: 'wallet_refresh',
+    }).catch(() => {});
     return Response.json({status:row.status,recovered:true});
   } catch (error) {
     const detail = error?.response?.data?.detail;
     const validation = Array.isArray(detail) ? detail.map(item => ({field:item.loc,reason:item.msg,type:item.type})) :
       (typeof detail === 'string' ? detail.slice(0,600) : String(error?.message || 'Unknown error').slice(0,600));
     console.error('Socure result sync failed at ' + stage, JSON.stringify(validation));
+    if (service && userId && verificationId) await recordSocureDiagnostic({ asServiceRole: service }, {
+      userId, verificationId, event: 'sync', status: 'error', stage,
+    }).catch(() => {});
     if (service && verificationId) await service.entities.SocureIdentityVerification.update(verificationId,
       {description:('sync_failed:' + stage + (stage === 'provider_timestamps' ? '; ' + timing : '') + '; ' + JSON.stringify(validation)).slice(0,1000)}).catch(()=>{});
     return Response.json({error:'Your verification result could not be refreshed. Please try again shortly.'},{status:503});

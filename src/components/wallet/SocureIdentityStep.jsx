@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Loader2 } from "lucide-react";
 import WalletSetupStep from "./WalletSetupStep";
 import { base44 } from "@/api/base44Client";
+import { isNativeShell } from "@/lib/nativeShell";
 
 export default function SocureIdentityStep({ identity, onRefresh, locationApproved = false }) {
   const [busy, setBusy] = useState(false);
@@ -22,7 +23,10 @@ export default function SocureIdentityStep({ identity, onRefresh, locationApprov
     if (!canStart || busy) return;
     setBusy(true); setError("");
     try {
-      const { data } = await base44.functions.invoke("startSocureIdentityVerification", { consent: true });
+      const surface = isNativeShell() ? "ios_app" : /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "mobile_web" : "web";
+      const { data } = await base44.functions.invoke("startSocureIdentityVerification", {
+        consent: true, diagnostic_surface: surface,
+      });
       if (!data?.redirect_uri) { await onRefresh?.(); return; }
       const url = new URL(data.redirect_uri);
       if (url.origin !== "https://riskos.socure.com" || !url.pathname.startsWith("/hosted/") || url.username || url.password)

@@ -10,6 +10,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { base44 } from "@/api/base44Client";
+import { isNativeShell } from "@/lib/nativeShell";
 import DepositLocationStep from "./DepositLocationStep";
 import { walletJourneyCopy } from "@/lib/walletJourneyCopy";
 import SeamlessPlaidBankLink from "./SeamlessPlaidBankLink";
@@ -110,10 +111,20 @@ export default function SeamlessFundingPanel({
   const depositRequestKey = useRef("");
   const withdrawalRequestKey = useRef("");
   const pollAttempts = useRef(0);
+  const reportedIdentityReturn = useRef(false);
   const load = useCallback(async () => {
     try {
       let syncUnavailable = false;
-      try { await base44.functions.invoke("refreshSocureIdentityVerification", {}); }
+      try {
+        const providerReturn = !reportedIdentityReturn.current &&
+          new URLSearchParams(window.location.search).get("verification") === "returned";
+        const surface = providerReturn
+          ? (isNativeShell() ? "ios_app" : /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "mobile_web" : "web")
+          : undefined;
+        await base44.functions.invoke("refreshSocureIdentityVerification",
+          providerReturn ? { diagnostic_hosted_return: true, diagnostic_surface: surface } : {});
+        if (providerReturn) reportedIdentityReturn.current = true;
+      }
       catch { syncUnavailable = true; }
       const { data } = await base44.functions.invoke("getSeamlessWalletState", {});
       if (data?.identity) data.identity.sync_unavailable = syncUnavailable;

@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.38';
 import { identityWebhookConfig, readIdentityEvaluation } from '../../shared/socureIdentity.ts';
+import { recordSocureDiagnostic } from '../../shared/socureDiagnostics.ts';
 import { classifyKyc, POLICY_VERSION } from '../../shared/socureKycPolicy.js';
 import { encryptComplianceJson } from '../../shared/kycEvidenceArchive.ts';
 import { complianceRetentionUntil } from '../../shared/achAuthorization.js';
@@ -113,6 +114,9 @@ Deno.serve(async (req) => {
             { status: expired.status, provider_checked_at: expired.provider_checked_at,
               failure_code: expired.failure_code, description: expired.description });
           await projectWithRetryMarker(service, expired, user);
+          await recordSocureDiagnostic(base44, {
+            userId, verificationId: row.id, event: 'sync', status: 'expired', stage: 'scheduled_recovery',
+          }).catch(() => {});
           summary.expired++; continue;
         }
         const eventAt = Date.parse(data.decision_at || data.eval_end_time || '');
@@ -148,10 +152,16 @@ Deno.serve(async (req) => {
         };
         await service.entities.SocureIdentityVerification.update(row.id, patch);
         await projectWithRetryMarker(service, { ...row, ...patch }, user);
+        await recordSocureDiagnostic(base44, {
+          userId, verificationId: row.id, event: 'sync', status, stage: 'scheduled_recovery',
+        }).catch(() => {});
         summary[status]++;
       } catch (error) {
         summary.failed++;
         const reason = String(error?.message || 'unknown').slice(0, 100);
+        await recordSocureDiagnostic(base44, {
+          userId, verificationId: candidate.id, event: 'sync', status: 'error', stage: 'scheduled_recovery',
+        }).catch(() => {});
         const currentRow = await service.entities.SocureIdentityVerification.get(candidate.id).catch(() => null);
         if (currentRow?.status === 'pending')
           await service.entities.SocureIdentityVerification.update(candidate.id,
