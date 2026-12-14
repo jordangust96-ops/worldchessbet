@@ -326,13 +326,18 @@ export default function SeamlessFundingPanel({
         </div>
         <div className="divide-y divide-white/10">
           <DepositLocationStep decision={location} onDecision={setLocationOverride} />
-          {!locationBlocked && <>
+          {locationBlocked ? <>
+            <WalletSetupStep number={2} label="Identity verification" title="Verify your identity"
+              description="Available after your location is approved." />
+            <WalletSetupStep number={3} label="Bank connection" title="Connect your bank"
+              description="Available after you verify your identity." />
+          </> : <>
             <SocureIdentityStep identity={{...state?.identity,can_start:state?.identity?.can_start && locationApproved}} locationApproved={locationApproved} onRefresh={load} hostedReturn={hostedReturn} />
             <WalletSetupStep number={3} label="Bank connection" title={depositSourceReady ? "Bank Connected" : bankPending ? "Bank verification pending" : bankReady ? "Choose your deposit bank" : bankNeedsAttention ? "Bank connection needs attention" : "Connect your bank"} complete={depositSourceReady} pending={!depositSourceReady && bankPending} attention={bankNeedsAttention && !bankPending}
               description={depositSourceReady ? providerPrimaryBank?.account_name || "Your deposit bank is connected." : bankPending ? "Awaiting bank confirmation. You can play free chess while you wait." : bankReady ? "Select a verified bank in the funding section below." : bankNeedsAttention ? "Review the bank details below and reconnect your account." : !locationApproved || !accountVerified ? "Next, after location and identity verification." : !hostedPlaidEnabled ? "Bank connection is temporarily unavailable." : "Use the secure bank connection form below."} />
           </>}
         </div>
-        {locationBlocked && <p className="border-t border-white/10 px-4 py-3 text-xs text-white/60 sm:px-5">Wallet setup is paused. Once you’re in an approved jurisdiction, check your location again to continue with identity verification and bank setup.</p>}
+        {locationBlocked && <p className="border-t border-white/10 px-4 py-3 text-xs text-white/60 sm:px-5">Wallet setup is paused. Check your location again when you’re in an approved jurisdiction.</p>}
         {locationApproved && !!state?.identity?.verified && depositSourceReady && <p className="border-t border-white/10 px-4 py-3 text-xs text-white/60 sm:px-5">{!ineligible && depositsEnabled ? "Setup complete. Add money below whenever you’re ready." : "Setup complete. See your account or transfer status below."}</p>}
       </section>
 
