@@ -99,14 +99,14 @@ for(const fn of ['seamlessAchWebhook','manageSeamlessBankAccount']){
 }
 console.log('Socure KYC: age boundaries, evidence, fail-closed gates, webhook auth, correlation, replay recovery and bank separation passed.');
 
-async function startHarness({enabled=true,lock=true,prior=null,encryptionFails=false,providerFails=false,verifiedWhileLocking=false,restrictedWhileLocking=false,existingStatus='evaluation_paused'}={}) {
+async function startHarness({enabled=true,lock=true,prior=null,encryptionFails=false,providerFails=false,verifiedWhileLocking=false,restrictedWhileLocking=false,existingStatus='evaluation_paused',oldSession=false,attemptLimit=false}={}) {
  let current={id:'u1',account_state:'provisional'}, record=prior, calls=0, releases=0;
  const diagnostics=[];
  const sdk={auth:{me:async()=>current},asServiceRole:{entities:{
   User:{get:async()=>current,update:async(id,p)=>{current={...current,...p};}},
   SocureIdentityVerification:{
-   filter:async()=>record?[record]:[],
-   create:async p=>{record={id:'v1',...p};return record;},
+   filter:async query=>record?(attemptLimit&&query.requested_at?[record,record,record]:[record]):[],
+   create:async p=>{record={id:'v1',...p,...(oldSession?{expires_at:new Date(Date.now()-1000).toISOString()}:{})};return record;},
    update:async(id,p)=>{record={...record,...p};return record;}
   }
  }}};
@@ -140,7 +140,15 @@ assert.equal((await response.json()).redirect_uri,'https://riskos.socure.com/hos
 assert.equal(starter.state().diagnostics[0].stage,'hosted_link_issued');
 assert.equal(starter.state().diagnostics[0].surface,'ios_app');
 assert.equal(starter.state().diagnostics[0].verificationId,'v1');
-assert.equal((await starter.send()).status,200);assert.equal(starter.state().calls,2,'unfinished verification starts a fresh evaluation');
+const resumed = await starter.send();
+assert.equal((await resumed.json()).redirect_uri,'https://riskos.socure.com/hosted/test');
+assert.equal(starter.state().calls,1,'unfinished active verification reuses the hosted link');
+assert.equal(starter.state().diagnostics.at(-1).stage,'hosted_link_resumed');
+starter=await startHarness({oldSession:true});await starter.send();await starter.send();
+assert.equal(starter.state().calls,2,'provider-confirmed incomplete expired attempt can be replaced');
+starter=await startHarness({oldSession:true,attemptLimit:true});await starter.send();
+assert.equal((await starter.send()).status,429);
+assert.equal(starter.state().record.status,'pending','start limit must not mutate the previous attempt');
 starter=await startHarness({existingStatus:'evaluation_completed'});await starter.send();
 assert.equal((await (await starter.send()).json()).redirect_uri,undefined);assert.equal(starter.state().calls,1,'completed verification is never restarted');
 starter=await startHarness({existingStatus:'evaluation_running'});await starter.send();

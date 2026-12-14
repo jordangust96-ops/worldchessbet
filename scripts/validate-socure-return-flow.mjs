@@ -26,15 +26,18 @@ vm.runInNewContext(transformSync(source,{loader:'jsx',format:'cjs'}).code,{
  throw Error(name);
  }});
 const Component=uiModule.exports.default;
-for(const [status,title] of Object.entries({pending:'Confirming verification status',incomplete:'Verification not completed',review_required:'Verification submitted — under review',rejected:'Verification not approved',verified:'Identity Verified',not_started:'Verify your identity',expired:'Verification expired',failed:'Verification could not be completed'})){
+for(const [status,title] of Object.entries({pending:'Confirming verification status',incomplete:'Continue your verification',support_required:'Verification needs support',review_required:'Verification submitted — under review',rejected:'Verification not approved',verified:'Identity Verified',not_started:'Verify your identity',expired:'Verification expired',failed:'Verification could not be completed'})){
  const html=renderToStaticMarkup(React.createElement(Component,{locationApproved:true,identity:{status,verified:status==='verified',enabled:true,can_start:true},onNextStep:()=>{}}));
  assert.ok(html.includes(title));
  if(['pending','review_required','rejected','verified'].includes(status))assert.ok(!html.includes('type="checkbox"'),status+' should not show new consent by default');
  assert.ok(!html.includes('Check verification status'));
- assert.ok(!html.includes('mailto:'));
+ assert.equal(html.includes('mailto:hello@worldchessbet.com'),['rejected','support_required'].includes(status));
  if(['pending','review_required','rejected','verified'].includes(status))assert.ok(!html.includes('<button'));
- if(status==='incomplete')assert.ok(html.includes('Start verification over'));
+ if(status==='incomplete')assert.ok(html.includes('Continue with Socure'));
 }
+const hostedReturnHtml=renderToStaticMarkup(React.createElement(Component,{identity:{status:'pending'},hostedReturn:true}));
+assert.ok(hostedReturnHtml.includes('You’re back in ChessBet'));
+assert.ok(!hostedReturnHtml.includes('Identity Verified'),'return marker is presentation only');
 const submittedHtml=renderToStaticMarkup(React.createElement(Component,{locationApproved:true,identity:{status:'pending',submitted:true,enabled:true,can_start:true}}));
 assert.ok(submittedHtml.includes('Verification submitted — pending'));
 assert.ok(!submittedHtml.includes('<button'));
@@ -56,6 +59,9 @@ view=await stateFor({status:'pending',failure_code:'hosted_verification_incomple
 assert.equal(view.status,'incomplete');assert.equal(view.can_start,true);
 view=await stateFor({status:'pending',completed_at:new Date().toISOString(),failure_code:'hosted_verification_incomplete',provider_checked_at:new Date().toISOString()});
 assert.equal(view.status,'pending');assert.equal(view.submitted,true);assert.equal(view.can_start,false);
+view=await stateFor({status:'verified',completed_at:new Date().toISOString()});
+assert.equal(view.status,'support_required');
+assert.equal(view.can_start,false);
 const decisionAt=new Date(Date.now()-30000).toISOString();
 const data={id:'request1',eval_id:'eval1',workflow:'consumer_onboarding',environment_name:'Production',eval_status:'evaluation_completed',decision:'ACCEPT',decision_at:decisionAt,data_enrichments:[{enrichment_provider:'Socure',status_code:200,request:{dob:'1990-01-01',firstName:'Test',surName:'Player'},response:{kyc:{fieldValidations:{dob:0.99,firstName:0.99,surName:0.99}}}}]};
 async function harness({auth=true,lock=true,provider=data,failProvider=false,failUserOnce=false,restricted=false,superseded=false}={}){

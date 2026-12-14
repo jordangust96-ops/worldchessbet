@@ -18,12 +18,12 @@ function load(path, dependencies = {}) {
   return module.exports.default;
 }
 const Step=load("src/components/wallet/WalletSetupStep.jsx");
-const Identity=load("src/components/wallet/SocureIdentityStep.jsx",{"./WalletSetupStep":Step,"@/api/base44Client":{base44:{}}});
+const Identity=load("src/components/wallet/SocureIdentityStep.jsx",{"./WalletSetupStep":Step,"@/api/base44Client":{base44:{}},"@/lib/nativeShell":{isNativeShell:()=>false}});
 for (const status of ["verified","pending","review_required","rejected","incomplete","expired","failed","not_started","unknown"]) {
   const submitted=["pending","review_required","rejected"].includes(status);
   const html=renderToStaticMarkup(React.createElement(Identity,{identity:{status,verified:status==="verified",submitted,can_start:true,enabled:true},locationApproved:true}));
   assert.match(html,/Identity verification/);
-  assert.equal(html.includes('type="checkbox"'),["incomplete","expired","failed","not_started"].includes(status));
+  assert.equal(html.includes("<button"),["incomplete","expired","failed","not_started"].includes(status));
   assert.equal(html.includes("text-emerald-300"),status==="verified");
   assert.ok(!html.includes("Check verification status"));
 }
