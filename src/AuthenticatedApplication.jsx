@@ -79,6 +79,9 @@ function RoutedApplication() {
     APP_HEADER_PATHS.some((p) => location.pathname.startsWith(p));
 
   const isPlayPage = /^\/play\/?$/i.test(location.pathname);
+  const walletReturn = /^\/wallet\/?$/i.test(location.pathname) &&
+    new URLSearchParams(location.search).get("verification") === "returned";
+  const signInPath = walletReturn ? "/login?returnTo=%2Fwallet%3Fverification%3Dreturned" : "/";
   const publicInvitation = /^\/(challenge|join)\//.test(location.pathname);
   // An expired optional session must not turn a public invitation preview
   // into a signup wall. Protected actions still enforce auth/MFA server-side.
@@ -87,6 +90,7 @@ function RoutedApplication() {
       return <UserNotRegisteredError />;
     }
     if (authError.type === "auth_required") {
+      if (walletReturn) return <Navigate to={signInPath} replace />;
       navigateToLogin();
       return null;
     }
@@ -117,7 +121,7 @@ function RoutedApplication() {
         <Route path="/join/:inviteCode" element={<JoinMatch />} />
         <Route path="/challenge/:inviteCode" element={<ChallengePage />} />
 
-        <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/" replace />} />}>
+        <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to={signInPath} replace />} />}>
             <Route path="/verify-mfa" element={<VerifyMfa />} />
             <Route element={<MfaGuard />}>
               <Route element={<PolicyAcceptanceGuard />}>

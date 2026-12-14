@@ -1,6 +1,6 @@
 import { walletOnboardingLocation } from '../../shared/walletOnboardingLocation.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.38';
-import { identityConfig, startIdentityEvaluation, readIdentityEvaluation } from '../../shared/socureIdentity.ts';
+import { identityConfig, startIdentityEvaluation, readIdentityEvaluation, safeHostedUrl } from '../../shared/socureIdentity.ts';
 import { hasVerifiedIdentity, KYC_POLICY_VERSION } from '../../shared/identityEligibility.js';
 import { encryptComplianceJson } from '../../shared/kycEvidenceArchive.ts';
 import { complianceRetentionUntil, requestIpAddress } from '../../shared/achAuthorization.js';
@@ -62,8 +62,11 @@ Deno.serve(async (req) => {
     stage = 'completed_attempt';
     if (latest?.completed_at) return Response.json({ enabled: true, status: latest.status });
     if (latest?.status === 'pending') {
-      // Recheck the provider under the lock before replacing an unfinished attempt.
-      // Browser return URLs, stale UI state and elapsed time cannot authorize a restart.
+      // Only the current account's correlated provider session can be resumed.
+      stage = 'existing_account_correlation';
+      if (lockedUser.identity_verification_provider !== 'socure' ||
+          ![latest.request_id, latest.provider_evaluation_id].includes(lockedUser.identity_provider_reference))
+        return Response.json({ enabled: true, status: 'pending' });
       stage = 'existing_provider_read';
       const existing = await readIdentityEvaluation(config, latest.provider_evaluation_id);
       stage = 'existing_attempt_correlation';
@@ -74,15 +77,24 @@ Deno.serve(async (req) => {
       if (latest.completed_at || existing.eval_status !== 'evaluation_paused' ||
           (existing.evaluation_status && existing.evaluation_status !== 'evaluation_paused'))
         return Response.json({ enabled: true, status: 'pending' });
-      stage = 'supersede_incomplete_attempt';
-      await base44.asServiceRole.entities.SocureIdentityVerification.update(latest.id,
-        { status: 'expired', failure_code: 'restarted_incomplete_session' });
+      const hostedUrl = safeHostedUrl(latest.hosted_redirect_uri);
+      if (hostedUrl && Date.parse(latest.expires_at || '') > Date.now()) {
+        verification = latest;
+        stage = 'hosted_link_resumed';
+        outcome = 'issued';
+        return Response.json({ enabled: true, status: 'pending', redirect_uri: hostedUrl });
+      }
     }
     stage = 'attempt_limit';
     const recent = await base44.asServiceRole.entities.SocureIdentityVerification.filter(
       { user_id: user.id, requested_at: { $gte: new Date(Date.now() - 86400000).toISOString() } }, '-requested_at', 4
     );
     if (recent.length >= 3) return Response.json({ error: 'You have reached today’s verification attempt limit. Contact support for help.' }, { status: 429 });
+    if (latest?.status === 'pending') {
+      stage = 'supersede_incomplete_attempt';
+      await base44.asServiceRole.entities.SocureIdentityVerification.update(latest.id,
+        { status: 'expired', failure_code: 'restarted_incomplete_session' });
+    }
     const now = new Date().toISOString();
     stage = 'create_attempt';
     verification = await base44.asServiceRole.entities.SocureIdentityVerification.create({

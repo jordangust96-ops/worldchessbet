@@ -154,7 +154,9 @@ export default function VerifyMfa() {
     try {
       const { data } = await base44.functions.invoke("verifyMfaOtp", { code: cleaned });
       setMfaVerified(data.session_token);
-      window.location.href = getPostAuthRedirect() || "/play";
+      const postAuthRedirect = getPostAuthRedirect();
+      const walletReturn = new URLSearchParams(window.location.search).get("verification") === "returned";
+      window.location.href = walletReturn ? "/wallet?verification=returned" : postAuthRedirect || "/play";
     } catch (err) {
       const errData = err?.response?.data;
       applyError(errData, "Verification failed. Please try again.");

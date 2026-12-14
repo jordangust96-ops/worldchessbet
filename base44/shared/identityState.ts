@@ -12,7 +12,9 @@ export async function identityState(base44, user) {
   const submitted = !!row?.completed_at || ['verified','rejected','review_required'].includes(row?.status);
   if (status === 'pending' && !submitted && row?.failure_code === 'hosted_verification_incomplete' &&
       Date.now() - Date.parse(row.provider_checked_at || '') < 60000) status = 'incomplete';
-  if (!verified && status === 'verified') status = 'expired';
+  // A recorded result whose evidence or account link needs repair requires
+  // support. It cannot be turned into a new self-service attempt by the UI.
+  if (!verified && status === 'verified') status = 'support_required';
   let enabled = false;
   try { enabled = identityConfig().enabled; } catch { /* Fail closed with usable wallet status. */ }
   const ageBlocked = row?.age_verified === true && row?.age_over_21 !== true;
@@ -22,6 +24,7 @@ export async function identityState(base44, user) {
     verified: 'Your identity and age have been verified.',
     expired: 'Your verification session expired. Start again to continue.',
     failed: 'Verification could not be completed. Please try again or contact support.',
+    support_required: 'Contact ChessBet support so we can review your existing verification.',
     rejected: 'We could not approve your verification. Contact hello@worldchessbet.com for help.',
     review_required: row?.failure_code === 'verified_age_evidence_missing'
       ? 'Your identity result needs an age-verification review. Contact hello@worldchessbet.com.'

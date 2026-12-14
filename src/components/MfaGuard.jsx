@@ -1,12 +1,13 @@
 import LoadingScreen from "@/components/LoadingScreen";
 import { useEffect, useState } from "react";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
 import { useAuth } from "@/lib/AuthContext";
 import { clearMfaVerified, getMfaSessionToken } from "@/lib/mfaSession";
 
 export default function MfaGuard() {
   const { user } = useAuth();
+  const location = useLocation();
   const [status, setStatus] = useState("checking");
   const token = getMfaSessionToken();
 
@@ -44,6 +45,10 @@ export default function MfaGuard() {
   if (status === "checking") {
     return <LoadingScreen />;
   }
-  if (status !== "valid") return <Navigate to="/verify-mfa" replace />;
+  if (status !== "valid") {
+    const walletReturn = /^\/wallet\/?$/i.test(location.pathname) &&
+      new URLSearchParams(location.search).get("verification") === "returned";
+    return <Navigate to={walletReturn ? "/verify-mfa?verification=returned" : "/verify-mfa"} replace />;
+  }
   return <Outlet />;
 }

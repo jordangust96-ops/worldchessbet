@@ -112,34 +112,57 @@ export default function SeamlessFundingPanel({
   const withdrawalRequestKey = useRef("");
   const pollAttempts = useRef(0);
   const reportedIdentityReturn = useRef(false);
-  const load = useCallback(async () => {
-    try {
-      let syncUnavailable = false;
+  const walletRequest = useRef(null);
+  const hostedReturn = new URLSearchParams(window.location.search).get("verification") === "returned";
+  const load = useCallback(() => {
+    if (walletRequest.current) return walletRequest.current;
+    const refreshWallet = async () => {
       try {
-        const providerReturn = !reportedIdentityReturn.current &&
-          new URLSearchParams(window.location.search).get("verification") === "returned";
-        const surface = providerReturn
-          ? (isNativeShell() ? "ios_app" : /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "mobile_web" : "web")
-          : undefined;
-        await base44.functions.invoke("refreshSocureIdentityVerification",
-          providerReturn ? { diagnostic_hosted_return: true, diagnostic_surface: surface } : {});
-        if (providerReturn) reportedIdentityReturn.current = true;
+        let syncUnavailable = false;
+        try {
+          const providerReturn = hostedReturn && !reportedIdentityReturn.current;
+          const surface = providerReturn
+            ? (isNativeShell() ? "ios_app" : /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? "mobile_web" : "web")
+            : undefined;
+          await base44.functions.invoke("refreshSocureIdentityVerification",
+            providerReturn ? { diagnostic_hosted_return: true, diagnostic_surface: surface } : {});
+          if (providerReturn) reportedIdentityReturn.current = true;
+        }
+        catch { syncUnavailable = true; }
+        const { data } = await base44.functions.invoke("getSeamlessWalletState", {});
+        if (data?.identity) data.identity.sync_unavailable = syncUnavailable;
+        setState(data);
+        if (onFundingState) onFundingState(data?.funding || null);
+        setLoadError(false);
+        return data;
+      } catch {
+        setLoadError(true);
+      } finally {
+        setLoading(false);
       }
-      catch { syncUnavailable = true; }
-      const { data } = await base44.functions.invoke("getSeamlessWalletState", {});
-      if (data?.identity) data.identity.sync_unavailable = syncUnavailable;
-      setState(data);
-      if (onFundingState) onFundingState(data?.funding || null);
-      setLoadError(false);
-      return data;
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [onFundingState]);
+    };
+    const request = refreshWallet().finally(() => { walletRequest.current = null; });
+    walletRequest.current = request;
+    return request;
+  }, [hostedReturn, onFundingState]);
 
   useEffect(() => { load(); }, [load, wallet?.available_balance, wallet?.held_balance]);
+
+  const identityNeedsRefresh = hostedReturn || ["pending", "incomplete", "review_required"].includes(state?.identity?.status);
+  useEffect(() => {
+    if (!identityNeedsRefresh) return;
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      pollAttempts.current = 0;
+      load();
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("online", refreshWhenVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("online", refreshWhenVisible);
+    };
+  }, [identityNeedsRefresh, load]);
 
   // Keep the open wallet current while a bank transfer is processing or a
   // processed deposit is in its clearing window. The backend remains the
@@ -302,7 +325,7 @@ export default function SeamlessFundingPanel({
         </div>
         <div className="divide-y divide-white/10">
           <DepositLocationStep decision={location} onDecision={setLocationOverride} />
-          <SocureIdentityStep identity={{...state?.identity,can_start:state?.identity?.can_start && locationApproved}} locationApproved={locationApproved} onRefresh={load} />
+          <SocureIdentityStep identity={{...state?.identity,can_start:state?.identity?.can_start && locationApproved}} locationApproved={locationApproved} onRefresh={load} hostedReturn={hostedReturn} />
           <WalletSetupStep number={3} label="Bank connection" title={depositSourceReady ? "Bank Connected" : bankPending ? "Bank verification pending" : bankReady ? "Choose your deposit bank" : bankNeedsAttention ? "Bank connection needs attention" : "Connect your bank"} complete={depositSourceReady} pending={!depositSourceReady && bankPending} attention={bankNeedsAttention && !bankPending}
             description={depositSourceReady ? providerPrimaryBank?.account_name || "Your deposit bank is connected." : bankPending ? "Awaiting bank confirmation. You can play free chess while you wait." : bankReady ? "Select a verified bank in the funding section below." : bankNeedsAttention ? "Review the bank details below and reconnect your account." : !locationApproved || !accountVerified ? "Next, after location and identity verification." : !hostedPlaidEnabled ? "Bank connection is temporarily unavailable." : "Use the secure bank connection form below."} />
         </div>
