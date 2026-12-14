@@ -16,11 +16,13 @@ async function run({provider={...accepted,eval_status:'evaluation_paused',decisi
   let user={id:'u1',identity_verification_provider:'socure',identity_provider_reference:superseded?'different':'e1',
     identity_verification_status:'pending',account_state:'provisional'};
   let reads=0,archives=0;
+  const diagnostics=[];
   const sdk={auth:{me:async()=>auth?{id:'admin',role:auth}:null},asServiceRole:{entities:{
     SocureIdentityVerification:{filter:async(query)=>query.description ? (row.description===query.description?[{...row}]:[]) : (row.status==='pending'?[{...row}]:[]),get:async()=>({...row}),update:async(id,patch)=>{row={...row,...patch};}},
     User:{get:async()=>({...user}),update:async(id,patch)=>{user={...user,...patch};}}
   }}};
   const {handler}=await loadBackend('base44/functions/reconcileOverdueSocureIdentities/entry.ts',{
+    '../../shared/socureDiagnostics.ts':{recordSocureDiagnostic:async(_sdk,event)=>diagnostics.push(event)},
     'npm:@base44/sdk@0.8.38':{createClientFromRequest:()=>sdk},
     '../../shared/socureIdentity.ts':{identityWebhookConfig:()=>({}),readIdentityEvaluation:async()=>{reads++;if(unavailable)throw Error('provider unavailable');return provider;}},
     '../../shared/socureKycPolicy.js':policy,
@@ -29,9 +31,9 @@ async function run({provider={...accepted,eval_status:'evaluation_paused',decisi
     '../../shared/seamlessAtomicStore.ts':{acquireUserWalletLock:async()=>lock,releaseUserWalletLock:async()=>{}}
   });
   const response=await handler(new Request('https://test.invalid',{method:'POST'}));
-  return {response,summary:await response.json(),row,user,reads,archives};
+  return {response,summary:await response.json(),row,user,reads,archives,diagnostics};
 }
-let x=await run();assert.equal(x.row.status,'expired');assert.equal(x.user.identity_verification_status,'expired');assert.equal(x.summary.expired,1);
+let x=await run();assert.equal(x.row.status,'expired');assert.equal(x.user.identity_verification_status,'expired');assert.equal(x.summary.expired,1);assert.equal(x.diagnostics[0].status,'expired');
 x=await run({provider:accepted});assert.equal(x.row.status,'verified');assert.equal(x.user.account_state,'verified');assert.equal(x.archives,1);
 x=await run({provider:{...accepted,eval_end_time:new Date(Date.now()-60000).toISOString()}});assert.equal(x.row.status,'review_required');assert.equal(x.user.account_state,'provisional');
 x=await run({provider:{...accepted,id:'wrong'}});assert.equal(x.row.status,'pending');assert.equal(x.summary.failed,1);

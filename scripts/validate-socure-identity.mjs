@@ -101,6 +101,7 @@ console.log('Socure KYC: age boundaries, evidence, fail-closed gates, webhook au
 
 async function startHarness({enabled=true,lock=true,prior=null,encryptionFails=false,providerFails=false,verifiedWhileLocking=false,restrictedWhileLocking=false,existingStatus='evaluation_paused'}={}) {
  let current={id:'u1',account_state:'provisional'}, record=prior, calls=0, releases=0;
+ const diagnostics=[];
  const sdk={auth:{me:async()=>current},asServiceRole:{entities:{
   User:{get:async()=>current,update:async(id,p)=>{current={...current,...p};}},
   SocureIdentityVerification:{
@@ -110,6 +111,7 @@ async function startHarness({enabled=true,lock=true,prior=null,encryptionFails=f
   }
  }}};
  const {handler}=await loadBackend('base44/functions/startSocureIdentityVerification/entry.ts',{
+ '../../shared/socureDiagnostics.ts':{recordSocureDiagnostic:async(_sdk,event)=>diagnostics.push(event),socureDiagnosticSurface:value=>value==='ios_app'?value:'unknown'},
  'npm:@base44/sdk@0.8.38':{createClientFromRequest:()=>sdk},
  '../../shared/socureIdentity.ts':{
   identityConfig:()=>({enabled}),
@@ -123,8 +125,8 @@ async function startHarness({enabled=true,lock=true,prior=null,encryptionFails=f
  '../../shared/achAuthorization.js':{complianceRetentionUntil:()=> '2028-09-10T00:00:00Z',requestIpAddress:()=> '192.0.2.1'},
  '../../shared/seamlessAtomicStore.ts':{acquireUserWalletLock:async()=>{if(verifiedWhileLocking)current.account_state='verified';if(restrictedWhileLocking)current.account_state='suspended';return lock;},releaseUserWalletLock:async()=>{releases++;}}
  });
- return {send:(consent=true)=>handler(new Request('https://test.invalid',{method:'POST',body:JSON.stringify({consent})})),
- state:()=>({current,record,calls,releases})};
+ return {send:(consent=true)=>handler(new Request('https://test.invalid',{method:'POST',body:JSON.stringify({consent,diagnostic_surface:'ios_app'})})),
+ state:()=>({current,record,calls,releases,diagnostics})};
 }
 let starter=await startHarness({verifiedWhileLocking:true});
 assert.equal((await starter.send()).status,200);assert.equal(starter.state().calls,0);assert.equal(starter.state().current.account_state,'verified');
@@ -135,12 +137,16 @@ starter=await startHarness({lock:false});assert.equal((await starter.send()).sta
 starter=await startHarness({encryptionFails:true});assert.equal((await starter.send()).status,503);assert.equal(starter.state().calls,0);
 starter=await startHarness();let response=await starter.send();assert.equal(response.status,200);
 assert.equal((await response.json()).redirect_uri,'https://riskos.socure.com/hosted/test');
+assert.equal(starter.state().diagnostics[0].stage,'hosted_link_issued');
+assert.equal(starter.state().diagnostics[0].surface,'ios_app');
+assert.equal(starter.state().diagnostics[0].verificationId,'v1');
 assert.equal((await starter.send()).status,200);assert.equal(starter.state().calls,2,'unfinished verification starts a fresh evaluation');
 starter=await startHarness({existingStatus:'evaluation_completed'});await starter.send();
 assert.equal((await (await starter.send()).json()).redirect_uri,undefined);assert.equal(starter.state().calls,1,'completed verification is never restarted');
 starter=await startHarness({existingStatus:'evaluation_running'});await starter.send();
 assert.equal((await (await starter.send()).json()).redirect_uri,undefined);assert.equal(starter.state().calls,1,'uncertain processing is never restarted');
 starter=await startHarness({providerFails:true});assert.equal((await starter.send()).status,503);
+assert.equal(starter.state().diagnostics[0].stage,'provider_start_transport_error');
 assert.equal((await starter.send()).status,503);assert.equal(starter.state().calls,1,'uncertain start is not blindly duplicated');
 starter=await startHarness({prior:{status:'rejected'}});assert.equal((await starter.send()).status,409);assert.equal(starter.state().calls,0);
 console.log('KYC session starts: consent, disabled config, encryption, locking, URL contract, resume, uncertain provider outcome and rejection passed.');

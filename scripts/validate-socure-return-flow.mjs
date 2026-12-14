@@ -21,6 +21,7 @@ vm.runInNewContext(transformSync(source,{loader:'jsx',format:'cjs'}).code,{
  if(name==='react')return React;
  if(name==='lucide-react')return {ShieldCheck:()=>null,Loader2:()=>null,CheckCircle2:()=>null,Clock:()=>null,AlertTriangle:()=>null};
  if(name==='@/api/base44Client')return {base44:{}};
+ if(name==='@/lib/nativeShell')return {isNativeShell:()=>false};
  if(name==='./WalletSetupStep')return stepModule.exports;
  throw Error(name);
  }});
@@ -61,11 +62,13 @@ async function harness({auth=true,lock=true,provider=data,failProvider=false,fai
  let user={id:'u1',account_state:restricted?'suspended':'provisional',identity_verification_provider:'socure',identity_provider_reference:superseded?'other':'eval1'};
  let row={id:'v1',user_id:'u1',request_id:'request1',provider_evaluation_id:'eval1',policy_version:policy.POLICY_VERSION,workflow:'consumer_onboarding',environment:'production',status:'pending',requested_at:new Date(Date.now()-60000).toISOString(),expires_at:new Date(Date.now()+600000).toISOString()};
  let calls=0,writes=0;
+ const diagnostics=[];
  const sdk={auth:{me:async()=>auth?{id:'u1'}:null},asServiceRole:{entities:{
  User:{get:async()=>({...user}),update:async(id,p)=>{if(failUserOnce){failUserOnce=false;throw Error('db');}user={...user,...p};writes++;}},
  SocureIdentityVerification:{filter:async()=>[{...row}],update:async(id,p)=>{row={...row,...p};}}
  }}};
  const {handler}=await loadBackend('base44/functions/refreshSocureIdentityVerification/entry.ts',{
+ '../../shared/socureDiagnostics.ts':{recordSocureDiagnostic:async(_sdk,event)=>diagnostics.push(event),socureDiagnosticSurface:()=> 'mobile_web'},
  'npm:@base44/sdk@0.8.38':{createClientFromRequest:()=>sdk},
  '../../shared/socureIdentity.ts':{identityWebhookConfig:()=>({}),readIdentityEvaluation:async()=>{calls++;if(failProvider)throw Error('unavailable');return provider;}},
  '../../shared/socureKycPolicy.js':policy,
@@ -74,12 +77,17 @@ async function harness({auth=true,lock=true,provider=data,failProvider=false,fai
  '../../shared/achAuthorization.js':{complianceRetentionUntil:()=>new Date(Date.now()+2*365*86400000).toISOString()},
  '../../shared/seamlessAtomicStore.ts':{acquireUserWalletLock:async()=>lock,releaseUserWalletLock:async()=>{}}
  });
- return {send:()=>handler(new Request('https://test.invalid',{method:'POST',body:'{"user_id":"other","approved":true}'})),state:()=>({row,user,calls,writes})};
+ return {send:(diagnostic_hosted_return=false)=>handler(new Request('https://test.invalid',{method:'POST',body:JSON.stringify({diagnostic_hosted_return,user_id:'other',approved:true})})),state:()=>({row,user,calls,writes,diagnostics})};
 }
 let h=await harness();assert.equal((await h.send()).status,200);assert.equal(h.state().user.identity_verification_status,'verified');assert.equal(eligibility.isVerifiedKycEvidence(h.state().row,h.state().user),true);
 assert.equal((await h.send()).status,200);assert.equal(h.state().calls,1);
 assert.equal(eligibility.isVerifiedKycEvidence({...h.state().row,provider_result_reference:'wrong'},h.state().user),false);
 assert.equal(eligibility.isVerifiedKycEvidence({...h.state().row,provider_report_ciphertext:''},h.state().user),false);
+h=await harness({provider:{...data,eval_status:'evaluation_paused',decision:'REVIEW'}});
+await h.send(true);
+assert.equal(h.state().diagnostics[0].event,'hosted_return');
+assert.equal(h.state().diagnostics[0].userId,'u1');
+assert.equal(h.state().row.status,'pending','return marker cannot approve an account');
 h=await harness({auth:false});assert.equal((await h.send()).status,401);assert.equal(h.state().calls,0);
 h=await harness({lock:false});assert.equal((await h.send()).status,409);assert.equal(h.state().calls,0);
 h=await harness({superseded:true});await h.send();assert.equal(h.state().calls,0);assert.equal(h.state().writes,0);
