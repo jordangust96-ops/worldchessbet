@@ -264,6 +264,7 @@ export default function SeamlessFundingPanel({
   const journey = walletJourneyCopy({wallet: wallet || {}, funding: state || {}, pendingDeposits});
   const location = state?.onboarding_location?.allowed ? state.onboarding_location : locationOverride || state?.onboarding_location;
   const locationApproved = location?.allowed === true;
+  const locationBlocked = !locationApproved && location?.status === "blocked";
   const depositsEnabled = !!state?.deposits_enabled && locationApproved;
   const withdrawalsEnabled = !!state?.withdrawals_enabled;
   const hostedPlaidEnabled = !!state?.hosted_plaid_enabled;
@@ -325,10 +326,13 @@ export default function SeamlessFundingPanel({
         </div>
         <div className="divide-y divide-white/10">
           <DepositLocationStep decision={location} onDecision={setLocationOverride} />
-          <SocureIdentityStep identity={{...state?.identity,can_start:state?.identity?.can_start && locationApproved}} locationApproved={locationApproved} onRefresh={load} hostedReturn={hostedReturn} />
-          <WalletSetupStep number={3} label="Bank connection" title={depositSourceReady ? "Bank Connected" : bankPending ? "Bank verification pending" : bankReady ? "Choose your deposit bank" : bankNeedsAttention ? "Bank connection needs attention" : "Connect your bank"} complete={depositSourceReady} pending={!depositSourceReady && bankPending} attention={bankNeedsAttention && !bankPending}
-            description={depositSourceReady ? providerPrimaryBank?.account_name || "Your deposit bank is connected." : bankPending ? "Awaiting bank confirmation. You can play free chess while you wait." : bankReady ? "Select a verified bank in the funding section below." : bankNeedsAttention ? "Review the bank details below and reconnect your account." : !locationApproved || !accountVerified ? "Next, after location and identity verification." : !hostedPlaidEnabled ? "Bank connection is temporarily unavailable." : "Use the secure bank connection form below."} />
+          {!locationBlocked && <>
+            <SocureIdentityStep identity={{...state?.identity,can_start:state?.identity?.can_start && locationApproved}} locationApproved={locationApproved} onRefresh={load} hostedReturn={hostedReturn} />
+            <WalletSetupStep number={3} label="Bank connection" title={depositSourceReady ? "Bank Connected" : bankPending ? "Bank verification pending" : bankReady ? "Choose your deposit bank" : bankNeedsAttention ? "Bank connection needs attention" : "Connect your bank"} complete={depositSourceReady} pending={!depositSourceReady && bankPending} attention={bankNeedsAttention && !bankPending}
+              description={depositSourceReady ? providerPrimaryBank?.account_name || "Your deposit bank is connected." : bankPending ? "Awaiting bank confirmation. You can play free chess while you wait." : bankReady ? "Select a verified bank in the funding section below." : bankNeedsAttention ? "Review the bank details below and reconnect your account." : !locationApproved || !accountVerified ? "Next, after location and identity verification." : !hostedPlaidEnabled ? "Bank connection is temporarily unavailable." : "Use the secure bank connection form below."} />
+          </>}
         </div>
+        {locationBlocked && <p className="border-t border-white/10 px-4 py-3 text-xs text-white/60 sm:px-5">Wallet setup is paused. Once you’re in an approved jurisdiction, check your location again to continue with identity verification and bank setup.</p>}
         {locationApproved && !!state?.identity?.verified && depositSourceReady && <p className="border-t border-white/10 px-4 py-3 text-xs text-white/60 sm:px-5">{!ineligible && depositsEnabled ? "Setup complete. Add money below whenever you’re ready." : "Setup complete. See your account or transfer status below."}</p>}
       </section>
 
@@ -338,7 +342,7 @@ export default function SeamlessFundingPanel({
           Additional account verification is required. Contact hello@worldchessbet.com for help.
         </p>
       )}
-      {!effectiveWithdrawalHold && notVerified && effectiveAccountState === "provisional" && (
+      {!locationBlocked && !effectiveWithdrawalHold && notVerified && effectiveAccountState === "provisional" && (
         <p className="text-xs text-white/40 text-center">
           {["pending", "review_required"].includes(state?.identity?.status) ? "Transfers will unlock after your identity is approved." : state?.identity?.status === "rejected" ? "Verification was not approved. Contact support for next steps." : "Complete identity verification to unlock transfers."} Your connected banks stay linked.
         </p>
@@ -355,7 +359,7 @@ export default function SeamlessFundingPanel({
       )}
 
       {/* Bank connection is a one-time prerequisite. Once verified, funding becomes the focus. */}
-      {!bankReady && (
+      {!bankReady && (!locationBlocked || availableBalance > 0 || state?.banks?.length > 0) && (
         <div className="rounded-3xl border border-white/5 bg-white/[0.03] p-5 space-y-4">
           <div className="flex items-start gap-3">
             <div>
@@ -675,7 +679,7 @@ export default function SeamlessFundingPanel({
               >
                 {transferBusy ? (
                   <><Loader2 size={16} className="mr-2 animate-spin" /> Processing securely...</>
-                ) : notVerified ? (["pending", "review_required"].includes(state?.identity?.status) ? "Awaiting identity approval" : state?.identity?.status === "rejected" ? "Verification not approved" : "Verify your identity first") : direction === "deposit" ? (
+                ) : direction === "deposit" && locationBlocked ? "Deposits unavailable in your location" : notVerified ? (["pending", "review_required"].includes(state?.identity?.status) ? "Awaiting identity approval" : state?.identity?.status === "rejected" ? "Verification not approved" : "Verify your identity first") : direction === "deposit" ? (
                   !depositsEnabled
                     ? (!locationApproved ? "Verify your location first" : "Deposits are temporarily unavailable")
                     : !depositSourceReady
