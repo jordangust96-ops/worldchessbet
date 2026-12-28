@@ -11,14 +11,19 @@ export function calculateSettlementInvariant(wallets, accounts, settlementEntrie
   const suspense = balance('suspense');
   const processorFeeClearing = balance('processor_fee_clearing');
   const depositFeeRevenue = balance('deposit_fee_revenue');
+  // Merchant cash introduced from the operating bank is not revenue. The
+  // processor's rolling reserve is a separate debit-normal asset, unavailable
+  // for player withdrawals until the processor actually releases it.
+  const merchantFunding = balance('merchant_bank_funding');
+  const rollingReserve = round(-balance('seamless_rolling_reserve'));
   // Pending contest fees in suspense are already in player held balances.
   // Count only the fee accounts that represent proceeds outside player wallets.
-  const lhs = round(userTotal + revenue + processorFeeClearing + depositFeeRevenue);
+  const lhs = round(userTotal + revenue + processorFeeClearing + depositFeeRevenue + merchantFunding - rollingReserve);
   const deposits = settlementEntries.reduce((sum, entry) => sum + Number(entry.debit_amount || 0), 0);
   const withdrawals = settlementEntries.reduce((sum, entry) => sum + Number(entry.credit_amount || 0), 0);
   const rhs = round(deposits - withdrawals);
   const diff = round(lhs - rhs);
-  return { userTotal, revenue, suspense, processorFeeClearing, depositFeeRevenue, deposits, withdrawals,
+  return { userTotal, revenue, suspense, processorFeeClearing, depositFeeRevenue, merchantFunding, rollingReserve, deposits, withdrawals,
     lhs, rhs, diff, balanced: Math.abs(diff) < 0.01 };
 }
 
@@ -75,8 +80,17 @@ export function auditLedgerSnapshot({ entries = [], wallets = [], accounts = [],
   // Settlement is a contra account: incoming cash is recorded as a debit,
   // so its normal posted balance is negative in the account projection.
   const negative_system_accounts = accounts.filter((account) =>
-    account.account_name !== 'settlement' && Number(account.balance || 0) < -0.001
+    !['settlement', 'seamless_rolling_reserve'].includes(account.account_name) && Number(account.balance || 0) < -0.001
   ).map((account) => account.account_name);
+  const reserve = accounts.find(a => a.account_name === 'seamless_rolling_reserve');
+  const reserveNet = round(entries.filter(e => e.ledger_account === 'seamless_rolling_reserve')
+    .reduce((sum,e) => sum + Number(e.credit_amount || 0) - Number(e.debit_amount || 0), 0));
+  const merchantNet = round(entries.filter(e => e.ledger_account === 'merchant_bank_funding')
+    .reduce((sum,e) => sum + Number(e.credit_amount || 0) - Number(e.debit_amount || 0), 0));
+  const merchant = accounts.find(a => a.account_name === 'merchant_bank_funding');
+  const merchant_account_errors = [];
+  if (reserveNet > 0 || round(reserve?.balance) !== reserveNet) merchant_account_errors.push('seamless_rolling_reserve');
+  if (round(merchant?.balance) !== merchantNet) merchant_account_errors.push('merchant_bank_funding');
   const missing_source_transactions = transactions
     .filter((transaction) => transaction.status === 'completed' && (!transaction.ledger_group_id || !groups.has(transaction.ledger_group_id)))
     .map((transaction) => transaction.id);
@@ -105,9 +119,9 @@ export function auditLedgerSnapshot({ entries = [], wallets = [], accounts = [],
     checked: { entries: entries.length, wallets: wallets.length, accounts: accounts.length, transactions: transactions.length },
     unbalanced_groups, missing_wallet_projections, negative_wallets, negative_system_accounts,
     projection_mismatches, duplicate_operation_ids, missing_source_transactions, incomplete_seamless_operations,
-    aggregate_diff, balanced: unbalanced_groups.length === 0 && Math.abs(aggregate_diff) < 0.01,
+    merchant_account_errors, aggregate_diff, balanced: unbalanced_groups.length === 0 && !merchant_account_errors.length && Math.abs(aggregate_diff) < 0.01,
     requires_manual_review: [
-      ...unbalanced_groups, ...missing_wallet_projections, ...negative_wallets, ...negative_system_accounts,
+      ...merchant_account_errors, ...unbalanced_groups, ...missing_wallet_projections, ...negative_wallets, ...negative_system_accounts,
       ...projection_mismatches, ...duplicate_operation_ids, ...missing_source_transactions, ...incomplete_seamless_operations,
     ].length > 0 || Math.abs(aggregate_diff) >= 0.01,
   };

@@ -68,7 +68,7 @@ Deno.serve(async (req) => {
     ]);
 
     const {
-      userTotal: userTotalSum, revenue, suspense, processorFeeClearing, depositFeeRevenue,
+      userTotal: userTotalSum, revenue, suspense, processorFeeClearing, depositFeeRevenue, merchantFunding, rollingReserve,
       deposits, withdrawals, lhs, rhs, diff: ledgerDiff, balanced: ledgerBalanced,
     } = calculateSettlementInvariant(wallets, ledgerAccounts, settlementEntries);
 
@@ -101,7 +101,7 @@ Deno.serve(async (req) => {
         authority_level: 'human_approval_required',
         title: 'Internal ledger invariant failed',
         summary: `Player balances and accounted system balances (${lhs}) did not equal net settlement entries (${rhs}). Diff: ${ledgerDiff}.`,
-        evidence: `user_total=${userTotalSum}; platform_revenue=${revenue}; suspense=${suspense}; processor_fee_clearing=${processorFeeClearing}; deposit_fee_revenue=${depositFeeRevenue}; settlement_debits=${deposits}; settlement_credits=${withdrawals}; diff=${ledgerDiff}; computed_at=${now.toISOString()}`,
+        evidence: `user_total=${userTotalSum}; platform_revenue=${revenue}; suspense=${suspense}; processor_fee_clearing=${processorFeeClearing}; deposit_fee_revenue=${depositFeeRevenue}; merchant_bank_funding=${merchantFunding}; rolling_reserve=${rollingReserve}; settlement_debits=${deposits}; settlement_credits=${withdrawals}; diff=${ledgerDiff}; computed_at=${now.toISOString()}`,
         recommended_next_step: 'Administrator must reconcile the contest-clearing ledger before any payout or refund. Do not initiate a second payout. Verify WalletTransaction and ledger groups for recent contests.',
         is_approval_required: true,
         related_entity_type: 'ledger_entry',
