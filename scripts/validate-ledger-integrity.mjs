@@ -76,3 +76,28 @@ const seamless = auditLedgerSnapshot({ ...base, seamlessOperations: [{ id: 's1',
 assert.equal(seamless.incomplete_seamless_operations.length, 1, 'incomplete Seamless operation is reported');
 
 console.log('Ledger integrity validation passed.');
+// Available merchant cash excludes restricted reserve and incoming payments.
+// Bank funding is never revenue or a player balance.
+const merchantCase = {
+  wallets:[{user_id:'owner',available_balance:34,held_balance:6,total_balance:40}],
+  accounts:Object.entries({settlement:-48.40,processor_fee_clearing:2.60,deposit_fee_revenue:0.60,
+    platform_revenue:6,seamless_rolling_reserve:-3.45,merchant_bank_funding:2.65})
+    .map(([account_name,balance])=>({account_name,balance})),
+  entries:[
+    ['opening','settlement',49.75,0],['opening','user_account',0,40],['opening','platform_revenue',0,6],
+    ['opening','processor_fee_clearing',0,3.15],['opening','deposit_fee_revenue',0,0.60],
+    ['cash','processor_fee_clearing',0.55,0],['cash','settlement',0,0.55],
+    ['cash','seamless_rolling_reserve',3.45,0],['cash','settlement',0,1],
+    ['cash','merchant_bank_funding',0,2.45],['cash','merchant_bank_funding',0,0.20],['cash','settlement',0.20,0],
+  ].map(([ledger_group_id,ledger_account,debit_amount,credit_amount],i)=>({id:String(i),ledger_group_id,ledger_account,debit_amount,credit_amount})),
+};
+const merchantAudit=auditLedgerSnapshot(merchantCase);
+assert.equal(merchantAudit.balanced,true);
+assert.equal(merchantAudit.requires_manual_review,false);
+assert.equal(merchantAudit.aggregate_diff,0);
+const wrong=structuredClone(merchantCase);
+wrong.accounts.find(a=>a.account_name==='seamless_rolling_reserve').balance=-3.44;
+assert.equal(auditLedgerSnapshot(wrong).requires_manual_review,true);
+assert.equal(auditLedgerSnapshot(wrong).balanced,false);
+assert.deepEqual(auditLedgerSnapshot(wrong).merchant_account_errors,['seamless_rolling_reserve']);
+console.log('Merchant reserve, bank funding and one-cent drift checks passed.');
