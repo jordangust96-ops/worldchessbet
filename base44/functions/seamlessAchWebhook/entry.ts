@@ -524,7 +524,7 @@ async function findReference(base44, providerRef, label) {
 }
 
 async function handleTransaction(base44, body, eventType, idemKey, providerRef) {
-  const providerStatus = pickStatus(body);
+  let providerStatus = pickStatus(body);
   const label = pickLabel(body);
   const ref = await findReference(base44, providerRef, label);
   if (!ref?.wallet_transaction_id) {
@@ -541,8 +541,36 @@ async function handleTransaction(base44, body, eventType, idemKey, providerRef) 
     throw new Error('unmatched_provider_transaction');
   }
 
-  const tx = await recoverFeeDepositState(base44, await base44.asServiceRole.entities.WalletTransaction.get(ref.wallet_transaction_id));
+  const original = await base44.asServiceRole.entities.WalletTransaction.get(ref.wallet_transaction_id);
+  if (original?.type === 'deposit' && original.deposit_pricing_version) {
+    const expectedLabel = 'chessbet-deposit-' + original.id;
+    if ((label && label !== expectedLabel) || ref.provider_key !== SEAMLESS_PROVIDER_KEY ||
+        ref.user_id !== original.user_id) throw new Error('deposit_reference_conflict');
+    if (ref.external_reference_id === expectedLabel) {
+      // A label identifies the request, never a payable check.
+      if (!recoverableDeposit(original) || !pickCheckId(body) || providerRef === label) {
+        throw new Error('deposit_missing_check_id');
+      }
+      try {
+        providerStatus = await bindDepositReference(base44, original, {
+          ...(body?.check || {}), label, check_id:providerRef,
+          amount:body?.check?.amount ?? body?.amount,
+        }, 'authenticated_webhook');
+      } catch (error) {
+        if (error?.message !== 'deposit_submission_busy' && error?.message !== 'deposit_changed') {
+          await flagDepositReview(base44, original, 'deposit_reference_verification_pending');
+        }
+        throw error;
+      }
+    }
+  }
+  const tx = await recoverFeeDepositState(base44, original);
   if (!tx) throw new Error('missing_wallet_transaction');
+  // Late Pending or duplicate Processed must not demote settled tracking.
+  if (tx.type === 'deposit' && ['completed','failed','reversed'].includes(tx.status) &&
+      applyWebhookEvent(tx, { status: providerStatus }).action === 'ignore') {
+    return { received:true, action:'ignore', status:tx.status };
+  }
 
   const checkedAt = new Date().toISOString();
   await base44.asServiceRole.entities.WalletTransaction.update(tx.id, {
@@ -571,7 +599,7 @@ async function handleTransaction(base44, body, eventType, idemKey, providerRef) 
     }
   }
 
-  if (decision.status !== 'pending') {
+  if (decision.status !== 'pending' && decision.action !== 'ignore') {
     if (tx.type === 'withdrawal') {
       await base44.asServiceRole.entities.WalletTransaction.update(tx.id, {
         withdrawal_request_status: decision.action === 'post' ? 'completed' : 'failed',
