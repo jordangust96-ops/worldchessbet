@@ -71,3 +71,39 @@ assert.equal(calls,1,'retries must not create a second debit');
 
 // Settlement, fee journals, release, and returns execute the real ledger in validate-deposit-reconciliation.mjs.
 console.log('PASS: 108,341 cent values, self-funding quote, authorized bank debit, fee consent/tampering, and retry deduplication.');
+
+// An expired operation cache must not send the same authorized debit again.
+operation=null;
+assert.equal((await send(payload)).status,202);
+assert.equal(calls,1);
+for(const [outcome,expected] of [
+  [{data:{check:{check_id:'nested-check'}},id:'envelope'},200],
+  [{id:'envelope'},202],
+  [{check_id:'left',check:{check_id:'right'}},202],
+  [{success:false,check_id:'not-accepted'},202],
+  [408,202],[409,202],[429,202],[503,202],['database-failure',202],
+]){
+  pending=null; operation=null;
+  const before=calls;
+  let binding='';
+  api.asServiceRole.entities.IntegrationReference.create=async row=>{
+    if(!row.external_reference_id.startsWith('chessbet-')){
+      if(outcome==='database-failure')throw Error('simulated write timeout');
+      binding=row.external_reference_id;
+    }
+    return row;
+  };
+  dependencies['../../shared/seamlessAch.ts'].seamlessRequest=async()=>{
+    calls++;
+    if(typeof outcome==='number')throw Object.assign(Error('provider unavailable'),{status:outcome});
+    return outcome==='database-failure'?{check_id:'accepted'}:outcome;
+  };
+  assert.equal((await send(payload)).status,expected);
+  if(expected===200)assert.equal(binding,'nested-check');
+  else assert.equal(binding,'');
+  await send(payload);
+  operation=null;
+  await send(payload);
+  assert.equal(calls,before+1,'post-dispatch retry must never send a second debit');
+}
+console.log('Deposit submission recovery passed: cache expiration, nested and ambiguous replies, timeouts and failed ID persistence.');
