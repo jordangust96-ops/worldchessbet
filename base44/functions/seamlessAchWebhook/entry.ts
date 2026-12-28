@@ -73,7 +73,7 @@ Deno.serve(async (req) => {
   // Seamless endpoint probes carry no business state and intentionally omit a
   // provider reference/event id. Acknowledge them after authentication instead
   // of collapsing every probe into the same financial idempotency record.
-  if (eventType === 'endpoint.test') return Response.json({ received: true, test: true });
+  if (eventType === 'endpoint.test') return Response.json({ received: true, test: true, deposit_reference_recovery: true });
 
   const eventId = pickEventId(body);
   const providerRef = eventType.startsWith('funding-source.')
