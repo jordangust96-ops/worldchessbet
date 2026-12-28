@@ -112,7 +112,7 @@ assert.match(depositEmail, /claimWebhookEvent\(eventKey, providerLockKey, owner\
 assert.match(depositEmail, /finishWebhookEvent\(eventKey, providerLockKey, owner, 'completed'\)/);
 assert.match(depositEmailRecovery, /deposit_available_email_status: notificationStatus/);
 assert.match(depositEmailRecovery, /MAX_ATTEMPTS = 8/);
-assert.match(depositEmailWorkflow, /\*\/5 \* \* \* \*/);
+assert.equal(JSON.parse(depositEmailWorkflow).trigger.config.cron_expression, '0 * * * *');
 assert.match(emailLogSchema, /"deposit_available"/);
 
 console.log('Financial hardening validation passed.');

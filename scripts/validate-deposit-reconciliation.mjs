@@ -7,9 +7,9 @@ import * as ach from '../base44/shared/seamlessAchPure.js';
 import { depositQuote } from '../base44/shared/depositPricing.js';
 
 const clone = value => structuredClone(value);
-async function harness(version = 'same-day-ach-v1', amount = 100) {
+async function harness(version = 'same-day-ach-v1', amount = 100, enablePlay = false) {
   const db = Object.fromEntries(['WalletTransaction','Wallet','LedgerEntry','LedgerJournalBatch','SystemLedgerAccount',
-    'OperationsFinding','DepositSettlementEvidence','IntegrationReference','User'].map(name => [name, []]));
+    'OperationsFinding','DepositSettlementEvidence','IntegrationReference','User','SeamlessStatusReconciliation','SeamlessOperation'].map(name => [name, []]));
   let serial = 0, caller = { id: 'admin', role: 'admin' }, fail = null, occupied = false;
   const provider = { success: true, check: { check_id: 'provider-1', amount: 101.01, fee: 0, status: 'processed', label: 'chessbet-deposit-tx-1' } };
   const match = (row, query) => Object.entries(query).every(([key,value]) => {
@@ -62,7 +62,7 @@ async function harness(version = 'same-day-ach-v1', amount = 100) {
     './ledger.ts': ledger, './depositReconciliation.ts': reconciliation,
     './depositReconciliationPure.js': pure, './seamlessAtomicStore.ts': atomic,
     './queuedWithdrawalFee.ts': { settleQueuedWithdrawalFee: async () => null },
-  }, { ACH_PROCESSED_PLAY_DISABLED: 'true' });
+  }, { ACH_PROCESSED_PLAY_DISABLED: enablePlay ? 'false' : 'true' });
   const { handler } = await loadBackend('base44/functions/reconcileDepositSettlement/entry.ts', {
     'npm:@base44/sdk@0.8.48': { createClientFromRequest: () => base44 },
     '../../shared/seamlessAch.ts': providerApi,
@@ -87,7 +87,7 @@ async function harness(version = 'same-day-ach-v1', amount = 100) {
     processingFee:'1.01', netReceived:'100.00', source:'seamless_statement',
     evidenceReference:'Statement 2026-01-08 line 7 provider-1', confirmedAgainstSeamless:true };
   const send = data => handler(new Request('https://example.test', { method:'POST', body:JSON.stringify(data) }));
-  return { db, base44, provider, transitions, ledger, tx, settlement, send,
+  return { db, base44, provider, transitions, ledger, tx, settlement, send, atomic, providerApi, reconciliation, eventModule,
     setCaller:value => { caller = value; }, setFailure:value => { fail = value; },
     setOccupied:value => { occupied = value; } };
 }
@@ -308,3 +308,139 @@ await assert.rejects(
 assert.equal(automaticMismatch.db.DepositSettlementEvidence.length, 0);
 assert.equal(automaticMismatch.db.LedgerEntry.length, 0);
 console.log('automatic v2/v3 settlement evidence passed: fresh provider identity and amount checks, immutable contract evidence, replay idempotency, and mismatch fail-closed behavior.');
+
+// Reproduce an accepted ACH debit whose response never reached the submitter.
+// Run the real webhook, scheduled recovery, ledger and release code offline.
+async function lostResponse() {
+  const h = await harness('same-day-ach-v3', 10, true);
+  const { db, base44, provider, providerApi, atomic, transitions, reconciliation, eventModule } = h;
+  const tx = db.WalletTransaction[0], check = provider.check;
+  const when = new Date(Date.now()-3600000).toISOString();
+  Object.assign(tx, {created_date:when, deposit_fee_accepted_at:when, direction:'credit', currency:'USD',
+    idempotency_key:'original-request', integration_status:'uncertain', funding_source_id:'source', ach_authorization_id:'auth'});
+  Object.assign(check, {direction:'incoming',currency:'USD'});
+  Object.assign(db.IntegrationReference[0], {external_reference_id:check.label, internal_entity_id:tx.id,
+    internal_entity_type:'wallet_transaction', reference_type:'payment', user_id:tx.user_id, idempotency_key:tx.idempotency_key});
+  const tracker = {id:'tracker',wallet_transaction_id:tx.id,state:'manual_review',last_error_code:'missing_check_id'};
+  db.SeamlessStatusReconciliation.push(tracker);
+  base44.asServiceRole.entities.SeamlessStatusReconciliation.list = async () => clone(db.SeamlessStatusReconciliation);
+  h.list = [clone(check)];
+  h.calls = [];
+  Object.assign(providerApi, {
+    seamlessConfig:()=>({}), verifySeamlessWebhookAuth:value=>value==='test-only',
+    seamlessRequest:async (method,path)=>{
+      h.calls.push([method,path]);
+      assert.equal(method,'GET');
+      if(path.startsWith('/check?')) return {success:true,list:clone(h.list)};
+      assert.equal(path,ach.buildCheckLookupPath('provider-1'));
+      if(h.offline) throw Object.assign(Error('unavailable'),{status:503});
+      return clone(provider);
+    }
+  });
+  Object.assign(atomic, {acquireUserWalletLock:async()=>!h.locked,releaseUserWalletLock:async()=>{}});
+  const recovery = (await loadBackend('base44/shared/depositReferenceRecovery.ts',{
+    './seamlessAch.ts':providerApi,'./seamlessAtomicStore.ts':atomic,'./depositReconciliationPure.js':pure,
+  })).exports;
+  const deps = {
+    'npm:@base44/sdk@0.8.38':{createClientFromRequest:()=>base44},
+    '../../shared/seamlessAch.ts':providerApi,'../../shared/seamlessAtomicStore.ts':atomic,
+    '../../shared/seamlessLedgerTransitions.ts':transitions,'../../shared/depositReconciliation.ts':reconciliation,
+    '../../shared/integrationEvents.ts':eventModule,'../../shared/depositReferenceRecovery.ts':recovery,
+  };
+  const webhook = (await loadBackend('base44/functions/seamlessAchWebhook/entry.ts',deps)).handler;
+  const sweep = (await loadBackend('base44/functions/reconcile-seamless-ach-statuses/entry.ts',deps)).handler;
+  h.notify = (event_id,patch={},auth='test-only')=>webhook(new Request('https://offline.invalid',{
+    method:'POST',headers:{authorization:auth},body:JSON.stringify({event:'transaction.status',event_id,
+      check:{...h.list[0],...patch}})}));
+  h.poll = ()=>sweep(new Request('https://offline.invalid',{method:'POST'}));
+  h.tracker = tracker;
+  return h;
+}
+function creditedOnce(h) {
+  const {db}=h;
+  assert.equal(db.IntegrationReference.length,2);
+  assert.equal(db.DepositSettlementEvidence.length,1);
+  assert.equal(db.Wallet[0].available_balance,10);
+  assert.equal(db.Wallet[0].held_balance,0);
+  assert.equal(db.Wallet[0].total_deposited,10);
+  assert.equal(h.tx().deposit_withdrawal_status,'held');
+  assert.equal(h.tx().deposit_release_at,timing.bankWithdrawalAt(h.tx().created_date));
+  assert.equal(h.tx().status,'completed');
+  assert.equal(h.tx().deposit_reconciliation_status,'matched');
+  assert.equal(db.SystemLedgerAccount.find(r=>r.account_name==='settlement').balance,-10.60);
+  assert.equal(db.SystemLedgerAccount.find(r=>r.account_name==='processor_fee_clearing').balance,0.50);
+  assert.equal(db.SystemLedgerAccount.find(r=>r.account_name==='deposit_fee_revenue').balance,0.10);
+  assert.ok(h.calls.every(([method])=>method==='GET'));
+  balanced(db);
+}
+{
+  const h=await lostResponse();
+  assert.equal((await h.notify('event',{},'invalid')).status,401);
+  assert.equal(h.calls.length,0);
+  h.locked=true;
+  assert.equal((await h.notify('event')).status,500);
+  assert.equal(h.db.IntegrationReference.length,1);
+  h.locked=false;
+  assert.equal((await h.notify('event')).status,200);
+  creditedOnce(h);
+  const legs=h.db.LedgerEntry.length;
+  for(const [id,status] of [['event','processed'],['copy','processed'],['late','pending']]){
+    assert.equal((await h.notify(id,{status})).status,200);
+    assert.equal(h.db.LedgerEntry.length,legs);
+    assert.equal(h.tracker.state,'settled');
+    assert.equal(h.tx().provider_last_status.toLowerCase(),'processed');
+  }
+  creditedOnce(h);
+}
+{
+  const h=await lostResponse();
+  h.provider.check.status='pending';
+  assert.equal((await h.notify('early',{status:'pending'})).status,200);
+  assert.equal(h.db.LedgerEntry.length,0);
+  assert.equal(h.db.IntegrationReference.length,2);
+  h.provider.check.status='processed';
+  assert.equal((await h.poll()).status,200);
+  creditedOnce(h);
+}
+{
+  const h=await lostResponse();
+  h.list={data:h.list,current_page:1,total:1};
+  assert.equal((await h.poll()).status,200);
+  creditedOnce(h);
+  assert.equal((await h.poll()).status,200);
+  creditedOnce(h);
+}
+for(const patch of [{label:'another'},{check_id:'different'},{amount:11.15},{direction:'outgoing'},{currency:'EUR'}]){
+  const h=await lostResponse();
+  Object.assign(h.provider.check,patch);
+  assert.equal((await h.notify('bad')).status,500);
+  assert.equal(h.db.IntegrationReference.length,1);
+  assert.equal(h.db.LedgerEntry.length,0);
+}
+for(const scenario of ['duplicate','missing','partial','timeout','conflict','authorization','wrong-owner']){
+  const h=await lostResponse();
+  if(scenario==='duplicate')h.list.push({...h.list[0],check_id:'another'});
+  if(scenario==='missing')h.list=[];
+  if(scenario==='partial')h.list={data:h.list,total:3,current_page:1};
+  if(scenario==='timeout')h.offline=true;
+  if(scenario==='conflict')h.db.IntegrationReference.push({external_reference_id:'provider-1',wallet_transaction_id:'other'});
+  if(scenario==='authorization')h.db.WalletTransaction[0].ach_authorization_id='';
+  if(scenario==='wrong-owner')h.db.IntegrationReference[0].user_id='other';
+  const before=h.db.IntegrationReference.length;
+  assert.equal((await h.poll()).status,200);
+  assert.equal(h.db.LedgerEntry.length,0,scenario);
+  assert.equal(h.db.IntegrationReference.length,before,scenario);
+  assert.equal(h.tracker.state,'retryable_error');
+  assert.equal(h.db.OperationsFinding[0].priority,'critical');
+  const count=h.calls.length;
+  await h.poll();
+  assert.equal(h.calls.length,count);
+  if(scenario==='timeout'){
+    h.offline=false;
+    h.tracker.next_check_at='';
+    await h.poll();
+    creditedOnce(h);
+    assert.equal(h.db.OperationsFinding[0].status,'resolved');
+  }
+}
+console.log('Lost response recovery passed: webhook and scheduled repair, exact balances, locked submission, redelivery, no duplicate ACH, mismatches, outages and retry.');
