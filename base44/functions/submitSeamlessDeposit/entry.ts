@@ -33,6 +33,7 @@ const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,128}$/;
 Deno.serve(async (req) => {
   let lockOwner = '';
   let userId = '';
+  let dispatchedId = '';
   try {
     if (req.method !== 'POST') return Response.json({error:'Method not allowed'},{status:405});
     if (!seamlessDepositsEnabled()) {
@@ -155,6 +156,10 @@ Deno.serve(async (req) => {
       }
       pending = prior[0] || null;
     }
+    if (pending && (pending.user_id !== user.id || pending.type !== 'deposit' ||
+        pending.idempotency_key !== idempotencyKey || Number(pending.amount) !== value)) {
+      return Response.json({error:'Deposit request mismatch. Check Transaction History.'}, {status:409});
+    }
     if (pending && (pending.status !== 'pending' || pending.integration_status !== 'pending')) {
       return Response.json({enabled:true, transaction_id:pending.id, status:pending.status === 'pending'
         ? 'uncertain' : pending.status, deduplicated:true}, {status:202});
@@ -195,6 +200,10 @@ Deno.serve(async (req) => {
     if (pending.deposit_pricing_version !== quote.version || pending.deposit_bank_debit !== quote.bankDebit || pending.deposit_processing_fee !== quote.fee) {
       return Response.json({ error: 'This deposit request has different pricing. Review Transaction History and start a new request.', request_terminal: true }, { status: 409 });
     }
+    if (pending.funding_source_id !== bank.source_id ||
+        pending.ach_authorization_id !== (complianceEvidence?.authorization_id || '')) {
+      return Response.json({error:'Bank authorization changed. Review your deposit before continuing.'}, {status:409});
+    }
     const accountHolderName = legalNameFromUser(lockedUser);
     if (!accountHolderName) {
       await base44.asServiceRole.entities.WalletTransaction.update(pending.id, {
@@ -227,6 +236,7 @@ Deno.serve(async (req) => {
     });
 
     let data;
+    dispatchedId = pending.id;
     try {
       data = await seamlessRequest('POST', PATH_ACH_DEBIT, body);
     } catch (error) {
@@ -312,6 +322,12 @@ Deno.serve(async (req) => {
       status: 'pending',
     });
   } catch (error) {
+    if (dispatchedId) {
+      // The bank may already have accepted this debit. Keep the original
+      // intent in recovery even when the final database write timed out.
+      return Response.json({enabled:true, transaction_id:dispatchedId, status:'uncertain',
+        reconciliation_required:true}, {status:202});
+    }
     return Response.json({ error: 'Unable to submit deposit. Check Transaction History before retrying.' }, { status: 500 });
   } finally {
     if (userId && lockOwner) {
