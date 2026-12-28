@@ -29,7 +29,7 @@ function fixture(groups = 1) {
     ];
     db.LedgerJournalBatch.push({ ledger_group_id: group, launch_epoch: 2, leg_count: 2,
       total_debit: 10, total_credit: 10, legs_json: JSON.stringify(legs) });
-    db.LedgerEntry.push(...structuredClone(legs));
+    db.LedgerEntry.push(...structuredClone(legs).map((leg,i) => ({...leg, id:String(2*index+i).padStart(8,'0')})));
   }
   return db;
 }
@@ -55,7 +55,7 @@ async function run(db, options = {}) {
     bulkCreate: async rows => {
       stats.bulkCreates++;
       stats.writes++;
-      if (!options.dropBulkWrite) db[name].push(...structuredClone(rows));
+      if (!options.dropBulkWrite) db[name].push(...structuredClone(rows).map((row,i) => ({...row, id:String(db[name].length+i).padStart(8,'0')})));
     },
   }) });
   let handler;

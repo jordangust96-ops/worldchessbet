@@ -96,8 +96,8 @@ assert.match(pooledWorkflow, /7 \* \* \* \*/);
 
 assert.match(history, /heading: "Clearing"/);
 assert.match(history, /Withdrawal Fee Refund/);
-assert.match(walletPage, />Available to Play</);
-assert.match(walletPage, />Reserved</);
+assert.match(walletPage, />Available to play</);
+assert.match(walletPage, />Other Reserved Funds</);
 
 assert.match(transitions, /deposit_available_email_status: 'pending'/);
 assert.match(releaseSweep, /sendDepositAvailableEmail/);

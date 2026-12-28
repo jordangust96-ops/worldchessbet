@@ -12,7 +12,7 @@ async function depositHarness({verified=true,hold=false,location='approved',bank
   User:{get:async()=>user},
   SeamlessBankAccount:{filter:async()=>{bankReads++;return bankVerified?[{source_id:primaryChanges&&bankReads>1?'bank2':'bank1',is_primary:true}]:[];}},
   SeamlessPaymentProfile:{filter:async()=>[{provider_user_id:'customer1'}]},
-  WalletTransaction:{get:async()=>tx,create:async p=>{created++;return tx={id:'tx1',...p};},update:async(id,p)=>tx={...tx,...p}},
+  WalletTransaction:{filter:async()=>tx?[tx]:[],get:async()=>tx,create:async p=>{created++;return tx={id:'tx1',...p};},update:async(id,p)=>tx={...tx,...p}},
   IntegrationReference:{filter:async()=>[],create:async()=>({id:'ref1'})}
  }}};
  const {handler}=await loadBackend('base44/functions/submitSeamlessDeposit/entry.ts',{

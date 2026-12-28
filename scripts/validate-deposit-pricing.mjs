@@ -23,6 +23,7 @@ const api = { auth: { me: async () => user }, asServiceRole: { entities: {
   SeamlessBankAccount: { filter: async () => [bank] },
   SeamlessPaymentProfile: { filter: async () => [{provider_user_id:'provider-test'}] },
   WalletTransaction: {
+    filter: async () => pending ? [pending] : [],
     create: async data => (pending = {id:'tx-test',created_date:new Date().toISOString(),...data}),
     get: async () => pending,
     update: async (id,data) => Object.assign(pending,data),

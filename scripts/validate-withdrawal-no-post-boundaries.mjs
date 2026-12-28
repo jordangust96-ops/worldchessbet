@@ -22,6 +22,7 @@ for(const providerStatus of ['pending','processing','hold','timeout','ambiguous'
   '../../shared/seamlessAch.ts':{applyWebhookEvent,mapTransactionStatus,buildCheckLookupPath:id=>'/check/'+id,seamlessConfig:()=>{},SEAMLESS_PROVIDER_KEY:'seamless_ach',seamlessRequest:async method=>{if(method==='POST')return neverSubmit();assert.equal(method,'GET');gets++;if(providerStatus==='timeout')throw {status:503};return providerStatus==='ambiguous'?{}:{check:{check_id:'check',status:providerStatus}};}},
   '../../shared/seamlessLedgerTransitions.ts':{recoverFeeDepositState:async(b,t)=>t,postSeamlessSettlement:async()=>{transitions++;},releaseSeamlessWithdrawal:async()=>{transitions++;},reverseSeamlessSettlement:async()=>{transitions++;}},
   '../../shared/integrationEvents.ts':{recordIntegrationEvent:async()=>{}},
+  '../../shared/depositReferenceRecovery.ts': {recoverableDeposit: () => false},
   '../../shared/depositReconciliation.ts':{flagDepositReview:async()=>{}},
   '../../shared/seamlessAtomicStore.ts':{claimWebhookEvent:async()=>({claim:'owned'}),finishWebhookEvent:async()=>{}}
  });
@@ -58,7 +59,8 @@ const {handler:webhook}=await loadBackend('base44/functions/seamlessAchWebhook/e
  '../../shared/seamlessAch.ts':{verifySeamlessWebhookAuth:()=>true,webhookIdempotencyKey:()=> 'event',applyWebhookEvent,mapTransactionStatus,applyFundingSourceEvent,normalizeProviderEventTime,userSafeTransferFailureReason:()=>'',SEAMLESS_PROVIDER_KEY:'seamless_ach',seamlessRequest:neverSubmit},
  '../../shared/seamlessLedgerTransitions.ts':{recoverFeeDepositState:async(b,t)=>t,postSeamlessSettlement:neverSubmit,releaseSeamlessWithdrawal:neverSubmit,reverseSeamlessSettlement:neverSubmit},
  '../../shared/integrationEvents.ts':{recordIntegrationEvent:async()=>{}},
- '../../shared/depositReconciliation.ts':{flagDepositReview:async()=>{}},
+ '../../shared/depositReferenceRecovery.ts': {recoverableDeposit: () => false},
+  '../../shared/depositReconciliation.ts':{flagDepositReview:async()=>{}},
  '../../shared/seamlessAtomicStore.ts':{claimWebhookEvent:async()=>({claim:complete?'completed':'owned'}),finishWebhookEvent:async()=>{complete=true;}}
 });
 const event={event:'bank.account.login.required',source_id:'source',user_id:'customer',event_id:'event',timestamp:new Date().toISOString()};

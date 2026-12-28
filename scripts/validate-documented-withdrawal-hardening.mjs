@@ -325,7 +325,8 @@ for (const reason of DEFINITE) {
     '../../shared/seamlessAch.ts': {verifySeamlessWebhookAuth: () => true, webhookIdempotencyKey: () => 'dup-key', mapTransactionStatus, applyWebhookEvent, applyFundingSourceEvent, normalizeProviderEventTime: () => '', userSafeTransferFailureReason: () => '', SEAMLESS_PROVIDER_KEY: 'seamless_ach', seamlessRequest: async method => {if (method === 'POST') providerPosts++; return {};}},
     '../../shared/seamlessLedgerTransitions.ts': {postSeamlessSettlement: async () => {}, recoverFeeDepositState: async (b, t) => t, releaseSeamlessWithdrawal: async () => {}, reverseSeamlessSettlement: async () => {}},
     '../../shared/integrationEvents.ts': {recordIntegrationEvent: async () => {}},
-    '../../shared/depositReconciliation.ts': {flagDepositReview: async () => {}},
+    '../../shared/depositReferenceRecovery.ts': {recoverableDeposit: () => false},
+  '../../shared/depositReconciliation.ts': {flagDepositReview: async () => {}},
     '../../shared/seamlessAtomicStore.ts': {claimWebhookEvent: async () => ({claim: 'completed'}), finishWebhookEvent: async () => {}},
   });
   const r = await handler(new Request('https://test.invalid', {method: 'POST', body: JSON.stringify({event: 'transaction.status', check: {status: 'processed', label: 'chessbet-withdrawal-x'}})}));
