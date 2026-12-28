@@ -146,6 +146,20 @@ Deno.serve(async (req) => {
       ? await base44.asServiceRole.entities.WalletTransaction.get(operation.wallet_transaction_id)
       : null;
     if (!pending) {
+      // The Redis record expires. A durable transaction with this same
+      // player/key must never turn into a new bank submission after expiry.
+      const prior = await base44.asServiceRole.entities.WalletTransaction.filter(
+        { user_id:user.id, type:'deposit', idempotency_key:idempotencyKey }, '-created_date', 2);
+      if (prior.length > 1 || (prior.length && Number(prior[0].amount) !== value)) {
+        return Response.json({error:'Deposit history requires review. Do not resubmit.'}, {status:409});
+      }
+      pending = prior[0] || null;
+    }
+    if (pending && (pending.status !== 'pending' || pending.integration_status !== 'pending')) {
+      return Response.json({enabled:true, transaction_id:pending.id, status:pending.status === 'pending'
+        ? 'uncertain' : pending.status, deduplicated:true}, {status:202});
+    }
+    if (!pending) {
       pending = await base44.asServiceRole.entities.WalletTransaction.create({
           retention_until: initialWalletRetentionDeadline(),
         launch_epoch: 2,
@@ -217,7 +231,7 @@ Deno.serve(async (req) => {
       data = await seamlessRequest('POST', PATH_ACH_DEBIT, body);
     } catch (error) {
       const status = Number(error?.status || 0);
-      if (status >= 400 && status < 500) {
+      if (status >= 400 && status < 500 && ![408,409,425,429].includes(status)) {
         const failureReason = userSafeTransferFailureReason(error?.message, 'deposit');
         await base44.asServiceRole.entities.WalletTransaction.update(pending.id, {
           status: 'failed', integration_status: 'failed', description: `Deposit failed — ${failureReason}`,
@@ -236,20 +250,21 @@ Deno.serve(async (req) => {
       return Response.json({ enabled: true, transaction_id: pending.id, status: 'uncertain', reconciliation_required: true }, { status: 202 });
     }
 
-    const providerRef = data?.check_id || data?.check?.id || data?.id || data?.check?.check_id || '';
-    if (!providerRef) {
+    // Do not confuse an envelope ID with the payment ID. If the response
+    // lacks one unambiguous check_id, reconcile the existing request via GET.
+    const ids = [...new Set([data?.check_id, data?.check?.check_id,
+      data?.data?.check_id, data?.data?.check?.check_id].filter(Boolean))];
+    const providerRef = ids[0];
+    if (data?.success === false || ids.length !== 1 || typeof providerRef !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,255}$/.test(providerRef) || providerRef.startsWith('chessbet-') ||
+        await base44.asServiceRole.entities.IntegrationReference.filter({external_reference_id:providerRef}, '-created_date', 1).then(rows => rows.length)) {
       await base44.asServiceRole.entities.WalletTransaction.update(pending.id, { integration_status: 'uncertain', source_event: 'seamless_deposit_uncertain' });
       await saveDepositOperation(user.id, idempotencyKey, { ...operation, wallet_transaction_id: pending.id, label, state: 'uncertain', reconciliation_required: true, last_error_code: 'missing_provider_reference' });
       return Response.json({ enabled: true, transaction_id: pending.id, status: 'uncertain', reconciliation_required: true }, { status: 202 });
     }
 
-    // Submission accepted: mark the durable record as submitted to the provider.
-    // Still NO ledger posting / balance change until Processed webhook.
-    await base44.asServiceRole.entities.WalletTransaction.update(pending.id, {
-      integration_status: 'submitted', idempotency_key: idempotencyKey,
-      source_event: 'seamless_deposit_submitted',
-    });
-
+    // Persist the provider binding first. If this write fails the existing
+    // submitting row and immutable label remain visible to the recovery job.
     await base44.asServiceRole.entities.IntegrationReference.create({
       provider_key: SEAMLESS_PROVIDER_KEY,
       reference_type: 'payment',
@@ -268,6 +283,10 @@ Deno.serve(async (req) => {
       }),
     });
 
+    await base44.asServiceRole.entities.WalletTransaction.update(pending.id, {
+      integration_status: 'submitted', idempotency_key: idempotencyKey,
+      source_event: 'seamless_deposit_submitted',
+    });
     await saveDepositOperation(user.id, idempotencyKey, { ...operation, wallet_transaction_id: pending.id, label, state: 'submitted', provider_reference_id: providerRef });
 
     await recordIntegrationEvent(base44, {
