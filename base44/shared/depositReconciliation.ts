@@ -15,6 +15,14 @@ export async function depositProviderReference(base44, tx) {
 export async function flagDepositReview(base44, tx, reason, kind = 'settlement') {
   if (!isFeeDeposit(tx)) return;
   const isReturn = kind === 'return';
+  const missingLink = !isReturn && ['deposit_multiple_payments','deposit_payment_mismatch',
+    'deposit_invalid_check_id','deposit_payment_list_incomplete','deposit_payment_not_indexed',
+    'deposit_discovery_unavailable','deposit_reference_verification_pending'].includes(reason);
+  if (missingLink) {
+    // A webhook may have completed while a scheduled search was waiting.
+    const current = await base44.asServiceRole.entities.WalletTransaction.get(tx.id);
+    if (current?.status !== 'pending' || current.deposit_reconciliation_status === 'matched') return;
+  }
   const status = reason === 'settlement_evidence_required' ? 'awaiting_evidence' : 'mismatch';
   await base44.asServiceRole.entities.WalletTransaction.update(tx.id, isReturn ? {
     deposit_return_reconciliation_status: 'awaiting_evidence',
@@ -35,6 +43,11 @@ export async function flagDepositReview(base44, tx, reason, kind = 'settlement')
     recommended_next_step: 'Open Player & Financial Review > Deposit reconciliation and record the actual Seamless statement amounts and statement or support reference.',
     is_approval_required: true, related_entity_type: 'wallet_transaction', related_entity_id: tx.id,
   };
+  if (missingLink) {
+    fields.title = 'Deposit needs a verified Seamless payment ID';
+    fields.summary = 'The payment could not be uniquely verified. No new debit will be sent. Recovery will retry automatically.';
+    fields.recommended_next_step = 'Check the original deposit label and check ID in Seamless against Player & Financial Review. Do not resubmit the debit or credit the wallet manually.';
+  }
   if (existing && !['resolved', 'dismissed'].includes(existing.status)) {
     await base44.asServiceRole.entities.OperationsFinding.update(existing.id, fields);
   } else {
