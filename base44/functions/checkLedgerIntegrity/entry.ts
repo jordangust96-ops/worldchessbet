@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
       const existing = await base44.asServiceRole.entities.IntegrityFlag.filter({
         flag_type: 'manual', severity: 'high', status: 'open',
       }, '-created_date', 50);
-      const summary = `Ledger reconciliation requires review: unbalanced groups ${audit.unbalanced_groups.length}; projection mismatches ${audit.projection_mismatches.length}; duplicate operation IDs ${audit.duplicate_operation_ids.length}; missing source transactions ${audit.missing_source_transactions.length}; incomplete Seamless operations ${audit.incomplete_seamless_operations.length}; aggregate diff ${audit.aggregate_diff}.`;
+      const summary = `Ledger reconciliation requires review: unbalanced groups ${audit.unbalanced_groups.length}; projection mismatches ${audit.projection_mismatches.length}; duplicate operation IDs ${audit.duplicate_operation_ids.length}; missing source transactions ${audit.missing_source_transactions.length}; incomplete Seamless operations ${audit.incomplete_seamless_operations.length}; merchant account errors ${audit.merchant_account_errors.length}; aggregate diff ${audit.aggregate_diff}.`;
       if (!existing.some((flag) => String(flag.description || '').startsWith('Ledger reconciliation requires review:'))) {
         await base44.asServiceRole.entities.IntegrityFlag.create({
           user_id: '', flag_type: 'manual', severity: 'high', status: 'open',
