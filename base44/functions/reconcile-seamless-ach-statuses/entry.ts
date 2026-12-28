@@ -17,6 +17,8 @@ import { recordIntegrationEvent } from '../../shared/integrationEvents.ts';
 import { flagDepositReview } from '../../shared/depositReconciliation.ts';
 import { claimWebhookEvent, finishWebhookEvent } from '../../shared/seamlessAtomicStore.ts';
 
+import { bindDepositReference, discoverDeposit, recoverableDeposit } from '../../shared/depositReferenceRecovery.ts';
+
 // Read-only provider lookups feed the same exactly-once ledger transitions and require the immutable v2/v3 deposit label before contract evidence as webhooks.
 const INITIAL_DELAY_MS = 15 * 60 * 1000;
 const MAX_LOOKUP_AGE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -240,7 +242,8 @@ Deno.serve(async (req) => {
         const createdAt = timeMs(tx.withdrawal_provider_attempt_at || tx.created_date);
         if (!createdAt || nowMs - createdAt < INITIAL_DELAY_MS) return false;
         const tracker = trackerByTransaction.get(tx.id);
-        if (isClosedTrackerState(tracker)) return false;
+        const missingId = recoverableDeposit(tx) && tracker?.last_error_code === 'missing_check_id';
+        if (isClosedTrackerState(tracker) && !missingId) return false;
         return !tracker?.next_check_at || timeMs(tracker.next_check_at) <= nowMs;
       })
       .sort((a, b) => {
@@ -262,6 +265,8 @@ Deno.serve(async (req) => {
       busy: 0,
     };
 
+    // Bound exceptional list reads separately from routine single-payment checks.
+    let searchesRemaining = 3;
     for (const candidate of candidates) {
       let tracker = trackerByTransaction.get(candidate.id) || null;
       const firstSeenAt = tracker?.first_seen_at || candidate.withdrawal_provider_attempt_at || candidate.created_date || nowIso;
@@ -280,6 +285,29 @@ Deno.serve(async (req) => {
         !String(ref.external_reference_id).startsWith('chessbet-')
       ) || null;
       let providerRef = cleanText(providerRefRecord?.external_reference_id, 255);
+      let discovered = null;
+      if (!providerRef && recoverableDeposit(candidate) && ageMs <= MAX_LOOKUP_AGE_MS) {
+        if (searchesRemaining <= 0) continue;
+        searchesRemaining--;
+        try {
+          discovered = await discoverDeposit(candidate);
+          providerRef = discovered.check_id;
+        } catch (error) {
+          const attempts = Number(tracker?.attempt_count || 0) + 1;
+          const reason = ['deposit_multiple_payments','deposit_payment_mismatch','deposit_invalid_check_id',
+            'deposit_payment_list_incomplete','deposit_payment_not_indexed'].includes(error?.message)
+            ? error.message : 'deposit_discovery_unavailable';
+          await upsertTracker(base44, tracker, {
+            wallet_transaction_id:candidate.id, state:'retryable_error', provider_reference_id:'',
+            normalized_status:'pending', first_seen_at:firstSeenAt, last_checked_at:nowIso,
+            next_check_at:nextLookupAt(attempts, nowMs), attempt_count:attempts,
+            last_error_code:reason, description:'Missing Seamless ID. Retrying read-only discovery. Do not resubmit the debit.',
+          });
+          await flagDepositReview(base44, candidate, reason);
+          summary.retryable_errors++;
+          continue;
+        }
+      }
       if (!providerRef) {
         const operations = await base44.asServiceRole.entities.SeamlessOperation.filter(
           { wallet_transaction_id: candidate.id }, '-updated_at', 5
@@ -356,7 +384,9 @@ Deno.serve(async (req) => {
           throw new Error('provider_reference_mismatch');
         }
 
-        const providerStatus = extractProviderStatus(data);
+        const providerStatus = discovered
+          ? cleanText(data?.check?.status || data?.data?.check?.status, 64)
+          : extractProviderStatus(data);
         if (!providerStatus) throw new Error('missing_provider_status');
 
         const statusKey = cleanText(providerStatus, 64).toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
@@ -372,6 +402,10 @@ Deno.serve(async (req) => {
         if (claim?.claim === 'owned') {
           try {
             const freshTx = await base44.asServiceRole.entities.WalletTransaction.get(candidate.id);
+            if (discovered) {
+              const confirmed = await bindDepositReference(base44, freshTx, discovered, 'scheduled_payment_search');
+              if (confirmed !== providerStatus.toLowerCase()) throw new Error('deposit_status_changed');
+            }
             await applyRecoveredStatus(base44, freshTx, providerRef, providerStatus, idemKey);
             await finishWebhookEvent(idemKey, providerRef, owner, 'completed');
           } catch (error) {
@@ -425,7 +459,10 @@ Deno.serve(async (req) => {
         else summary.pending += 1;
       } catch (error) {
         const providerHttpStatus = Number((error as any)?.status || 0);
-        const retryable = !providerHttpStatus ||
+        if (discovered && error?.message !== 'deposit_submission_busy' && error?.message !== 'deposit_changed') {
+          await flagDepositReview(base44, candidate, 'deposit_reference_verification_pending');
+        }
+        const retryable = Boolean(discovered) || !providerHttpStatus ||
           providerHttpStatus === 404 ||
           providerHttpStatus === 408 ||
           providerHttpStatus === 429 ||
