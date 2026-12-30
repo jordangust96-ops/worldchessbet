@@ -4,11 +4,11 @@ Owner: ChessBet Support · Effective December 29, 2026 · All times America/Detr
 
 ## Intake and deadlines
 
-Check both the [admin queue](https://worldchessbet.com/admin/account-deletion) and hello@worldchessbet.com in Outlook. The deletion monitor checks at 9 AM and 5 PM. If either source fails, check it manually that day and report the gap. Review new requests within 24 hours. Aim to finish within 30 calendar days of first receipt. Escalate an earlier applicable deadline when known.
+Check both the [admin queue](https://worldchessbet.com/admin/account-deletion) and hello@worldchessbet.com in Outlook. Base44 sends a separate alert to hello@worldchessbet.com when a new AccountDeletionRequest is created. Check the queue directly if delivery fails. The secondary ChatGPT monitor checks Mondays and Thursdays at 9 AM. It cannot guarantee a 24-hour response between checks. If either source fails, check it manually that day and report the gap. Review new requests within 24 hours. Aim to finish within 30 calendar days of first receipt. Escalate an earlier applicable deadline when known.
 
 1. Match the authenticated request or verified support contact to the exact ChessBet user ID. Clarify ambiguous closure requests and use an authenticated account or established verification channel if ownership is uncertain. Never request ID documents, passwords, codes or banking details by email. Do not disclose account existence to an unverified sender.
 2. Reconcile duplicates against prior cases and Sent mail. Preserve the earliest receipt and target date. Record email requests in AccountDeletionRequest. Assign a reviewer and save In review. A request alone does not close an account, move funds or cancel games. Close Account remains a separate action.
-3. Acknowledge once if the player has no receipt and completion is not immediate. Track the next action and date. Escalate unreviewed requests at 24 hours, then open cases 7, 3 and 1 days before target and daily when overdue. Send a specific delay update before a promised date slips. Never reset the original target.
+3. Acknowledge once if the player has no receipt and completion is not immediate. Track the next action and date. Escalate unreviewed requests at 24 hours. On each scheduled check, flag all cases due within 7 days, overdue cases and follow-ups due before the next check. Send a specific delay update before a promised date slips. Never reset the original target.
 
 ## Fulfillment checklist
 
