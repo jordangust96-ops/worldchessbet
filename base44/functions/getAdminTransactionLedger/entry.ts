@@ -1,5 +1,12 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { requireAdminMfa } from '../../shared/mfa.ts';
+import { auditLedgerSnapshot, calculateSettlementInvariant } from '../../shared/ledgerIntegrityPure.js';
+import { recordIntegrationEvent } from '../../shared/integrationEvents.ts';
+import {
+  businessWithdrawalOverview,
+  withdrawalReviewCents,
+  WITHDRAWAL_REVIEW_EVENT,
+} from '../../shared/businessWithdrawalOverview.js';
 
 const SOURCE_LIMIT = 5000;
 const DISPLAY_PAGE_MAX = 100;
@@ -381,6 +388,8 @@ function filterRows(rows, body) {
 
 function buildSummary(rows) {
   let deposits = 0;
+  let settledDeposits = 0;
+  let pendingDeposits = 0;
   let withdrawals = 0;
   let platformFees = 0;
   let grossMovement = 0;
@@ -389,7 +398,13 @@ function buildSummary(rows) {
   for (const row of rows) {
     const amount = Math.abs(asNumber(row.amount));
     if (row.record_kind === 'wallet_transaction') grossMovement += amount;
-    if (row.type === 'deposit') deposits += amount;
+    if (row.type === 'deposit') {
+      deposits += amount;
+      if (row.record_kind === 'wallet_transaction') {
+        if (row.status === 'completed') settledDeposits += amount;
+        if (['pending', 'processing', 'review_required'].includes(row.status)) pendingDeposits += amount;
+      }
+    }
     if (row.type === 'withdrawal') withdrawals += amount;
     if (row.type === 'service_fee_charge' || row.type === 'withdrawal_fee') platformFees += amount;
     if (row.type === 'service_fee_refund' || row.type === 'withdrawal_fee_refund') platformFees -= amount;
@@ -399,12 +414,83 @@ function buildSummary(rows) {
   return {
     total_records: rows.length,
     deposits,
+    settled_deposits: settledDeposits,
+    pending_deposits: pendingDeposits,
     withdrawals,
     platform_fees: Math.max(platformFees, 0),
     gross_wallet_movement: grossMovement,
     flagged_records: flagged,
     in_flight_records: inFlight,
   };
+}
+
+async function readFundsOverview(service) {
+  const [snapshots, reviews, wallets, accounts, entries, transactions, seamlessOperations] = await Promise.all([
+    service['seamless-merchant-balance-snapshot'].filter({ source: 'seamless_api', provider_key: 'seamless_ach' }, '-as_of', 1),
+    service.IntegrationEvent.filter({ event_type: WITHDRAWAL_REVIEW_EVENT }, '-occurred_at', 1),
+    service.Wallet.list('created_date', SOURCE_LIMIT),
+    service.SystemLedgerAccount.list('created_date', SOURCE_LIMIT),
+    service.LedgerEntry.filter({ launch_epoch: 2 }, '-created_date', SOURCE_LIMIT),
+    service.WalletTransaction.filter({ launch_epoch: 2 }, '-created_date', SOURCE_LIMIT),
+    service.SeamlessOperation.list('-updated_at', SOURCE_LIMIT),
+  ]);
+  const issues = [];
+  const audit = auditLedgerSnapshot({ entries, wallets, accounts, transactions, seamlessOperations });
+  if ([wallets, accounts, entries, transactions, seamlessOperations].some((rows) => rows.length >= SOURCE_LIMIT)) {
+    issues.push('The ledger scan is incomplete.');
+  }
+  if (audit.requires_manual_review || !accounts.some((account) => account.account_name === 'settlement')) {
+    issues.push('The internal ledger audit needs review.');
+  }
+  const openOutgoing = transactions.some((transaction) =>
+    transaction.type === 'withdrawal' && (
+      !['completed', 'failed', 'reversed', 'canceled', 'cancelled'].includes(transaction.status) ||
+      ['reserved', 'submitting', 'submitted', 'uncertain', 'processing'].includes(transaction.integration_status)
+    )
+  ) || seamlessOperations.some((operation) =>
+    operation.operation_type === 'withdrawal' &&
+    !['completed', 'failed', 'released', 'reversed'].includes(operation.status)
+  );
+  if (openOutgoing) issues.push('A player withdrawal is still open in ChessBet.');
+
+  if (transactions.some((transaction) =>
+    transaction.type === 'deposit' &&
+    (transaction.deposit_reconciliation_status === 'mismatch' ||
+      transaction.deposit_return_reconciliation_status === 'awaiting_evidence' && transaction.status !== 'failed')
+  )) issues.push('Deposit settlement or return evidence needs review.');
+
+  const snapshot = snapshots[0];
+  const settlementEntries = entries.filter((entry) => entry.ledger_account === 'settlement');
+  const ledger = calculateSettlementInvariant(wallets, accounts, settlementEntries);
+  if (snapshot && settlementEntries.some((entry) => dateMs(entry.created_date) > dateMs(snapshot.as_of))) {
+    issues.push('The settlement journal changed after the latest Seamless cash check.');
+  }
+
+  const event = reviews[0];
+  const review = event ? { ...JSON.parse(event.event_data_json), checked_at: event.occurred_at } : null;
+  return businessWithdrawalOverview({ snapshot, review, checkedAt: new Date().toISOString(), ledger, issues });
+}
+
+async function recordWithdrawalReview(base44, admin, body) {
+  const fields = ['available_cash', 'rolling_reserve', 'pending_outgoing', 'operating_buffer', 'transfer_fee'];
+  const cents = fields.map((field) => withdrawalReviewCents(body?.[field]));
+  const reviewId = String(body?.review_id || '');
+  if (cents.some((value) => value == null) || !/^[a-f0-9-]{36}$/i.test(reviewId)) {
+    return Response.json({ error: 'Enter all five amounts in dollars and cents.' }, { status: 400 });
+  }
+  const event = await recordIntegrationEvent(base44, {
+    eventType: WITHDRAWAL_REVIEW_EVENT,
+    aggregateType: 'ledger_group',
+    aggregateId: 'seamless-business-withdrawal',
+    correlationId: reviewId,
+    idempotencyKey: WITHDRAWAL_REVIEW_EVENT + ':' + reviewId,
+    actorType: 'administrator',
+    actorId: admin.id,
+    status: 'recorded',
+    eventData: Object.fromEntries(fields.map((field, index) => [field, cents[index] / 100])),
+  });
+  if (!event) return Response.json({ error: 'Unable to save the funds review.' }, { status: 503 });
+  return Response.json({ review_id: reviewId });
 }
 
 async function detailResponse(service, body) {
@@ -581,6 +667,8 @@ Deno.serve(async (req) => {
 
     const service = base44.asServiceRole.entities;
     if (body?.mode === 'detail') return await detailResponse(service, body);
+    if (body?.mode === 'funds_overview') return Response.json(await readFundsOverview(service));
+    if (body?.mode === 'record_funds_review') return await recordWithdrawalReview(base44, admin, body);
 
     const index = await loadIndex(service);
     const walletRows = index.transactions.map((transaction) => buildTransactionRow(transaction, index));
