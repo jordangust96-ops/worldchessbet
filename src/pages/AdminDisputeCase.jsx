@@ -1,3 +1,4 @@
+import GameReviewPanel from "@/components/disputes/GameReviewPanel";
 import React, { useState, useEffect, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronDown, Loader2 } from "lucide-react";
@@ -205,6 +206,10 @@ export default function AdminDisputeCase() {
         description="System-derived facts are investigative aids, not automatic findings or proof of a violation."
       >
         <SystemFindingsPanel facts={findingFacts} />
+      </Card>
+
+      <Card title="Gameplay and player decisions" description="Server records in Detroit time. A failed check alone does not establish a disconnect or justify reimbursement.">
+        <GameReviewPanel key={disputeCase.id} game={financials?.game} matchId={disputeCase.match_id} />
       </Card>
 
       <Card

@@ -1,3 +1,4 @@
+import { gameReview } from '../../shared/gameReview.js';
 import { guardGameMutations } from '../../shared/gameMutationGuard.ts';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.38';
 import { Chess } from 'npm:chess.js@1.0.0';
@@ -43,6 +44,7 @@ function hasSufficientMatingMaterial(fen, color) {
 }
 
 Deno.serve(async (req) => {
+  let review;
   try {
     const base44 = guardGameMutations(createClientFromRequest(req), { waitForLease: true });
     const user = await base44.auth.me();
@@ -56,13 +58,6 @@ Deno.serve(async (req) => {
     const game = await base44.asServiceRole.entities.Game.get(gameId);
     if (!game) return Response.json({ error: 'Game not found' }, { status: 404 });
     if (Number(game.launch_epoch) !== 2) return Response.json({ error: 'Game not available' }, { status: 410 });
-    if (game.status === 'completed') {
-      return Response.json({ error: 'Game has already ended' }, { status: 400 });
-    }
-    if (expectedFen && expectedFen !== game.fen) {
-      return Response.json({ error: 'Game state changed; refresh before moving' }, { status: 409 });
-    }
-
     const match = await base44.asServiceRole.entities.Match.get(game.match_id);
     if (!match) return Response.json({ error: 'Match not found' }, { status: 404 });
 
@@ -70,6 +65,16 @@ Deno.serve(async (req) => {
     const isP2 = match.player2_id === user.id;
     if (!isP1 && !isP2) {
       return Response.json({ error: 'You are not a player in this match' }, { status: 403 });
+    }
+
+    review = gameReview(base44, game, user.id, isP1 ? 'white' : 'black', 'move');
+    if (game.status === 'completed') {
+      await review.record('rejected', 'game_ended');
+      return Response.json({ error: 'Game has already ended' }, { status: 400 });
+    }
+    if (expectedFen && expectedFen !== game.fen) {
+      await review.record('rejected', 'position_changed');
+      return Response.json({ error: 'Game state changed; refresh before moving' }, { status: 409 });
     }
 
     // Rebuild the chess.js instance by replaying the full recorded move
@@ -83,11 +88,13 @@ Deno.serve(async (req) => {
 
     if (chess.fen() !== game.fen) {
       console.error(JSON.stringify({event:'game_position_history_mismatch',game_id:gameId}));
+      await review.record('rejected', 'history_mismatch');
       return Response.json({ error: 'The saved position needs review. Please reconnect; do not submit another move.' }, { status: 409 });
     }
 
     const myColor = isP1 ? 'w' : 'b';
     if (chess.turn() !== myColor) {
+      await review.record('rejected', 'wrong_turn');
       return Response.json({ error: 'Not your turn' }, { status: 400 });
     }
 
@@ -132,6 +139,7 @@ Deno.serve(async (req) => {
       // could silently overwrite a correct, already-committed outcome.
       const preCommitGame = await base44.asServiceRole.entities.Game.get(gameId);
       if (!preCommitGame || preCommitGame.status === 'completed' || preCommitGame.fen !== game.fen) {
+        await review.record('rejected', 'position_changed');
         return Response.json({ error: 'Game state changed; refresh before moving' }, { status: 409 });
       }
 
@@ -147,6 +155,7 @@ Deno.serve(async (req) => {
     }
 
     if (!move) {
+      await review.record('rejected', 'illegal_move');
       return Response.json({ error: 'Illegal move' }, { status: 400 });
     }
 
@@ -205,6 +214,7 @@ Deno.serve(async (req) => {
     // resignGame/respondDraw/checkTimeout (status flipped to completed).
     const preCommitGame = await base44.asServiceRole.entities.Game.get(gameId);
     if (!preCommitGame || preCommitGame.status === 'completed' || preCommitGame.fen !== game.fen) {
+      await review.record('rejected', 'position_changed');
       return Response.json({ error: 'Game state changed; refresh before moving' }, { status: 409 });
     }
 
@@ -213,6 +223,7 @@ Deno.serve(async (req) => {
     console.info(JSON.stringify({ event:'game_move_committed', game_id:gameId, ply:updates.move_log.length }));
     return Response.json({ game: updatedGame });
   } catch (error) {
+    if (review) await review.record('unconfirmed', error.status === 409 ? error.code || 'other_conflict' : 'server_error');
     console.warn(JSON.stringify({ event: 'game_move_rejected', status: error.status || 500, reason: error.code || error.message }));
     return Response.json({ error: error.message }, { status: error.status || 500 });
   }
