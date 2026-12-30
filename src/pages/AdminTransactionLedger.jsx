@@ -395,12 +395,116 @@ function csvEscape(value) {
   return `"${text.replaceAll('"', '""')}"`;
 }
 
+const reviewFields = [
+  ["available_cash", "Available balance"],
+  ["rolling_reserve", "Rolling reserve"],
+  ["pending_outgoing", "Pending outgoing payments and refunds"],
+  ["operating_buffer", "Operating buffer"],
+  ["transfer_fee", "Business transfer fee"],
+];
+
+function FundsOverview({ funds, loading, refresh }) {
+  const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [expired, setExpired] = useState(false);
+
+  useEffect(() => {
+    if (!funds?.valid_until) return;
+    setExpired(false);
+    const timer = setTimeout(() => setExpired(true), Math.max(0, Date.parse(funds.valid_until) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [funds?.valid_until]);
+
+  async function saveReview(event) {
+    event.preventDefault();
+    setSaveError("");
+    setSaving(true);
+    try {
+      const fields = Object.fromEntries(new FormData(event.currentTarget));
+      await invokeAdminFunction("getAdminTransactionLedger", {
+        mode: "record_funds_review",
+        review_id: crypto.randomUUID(),
+        ...fields,
+      });
+      await refresh();
+    } catch (error) {
+      setSaveError(error?.response?.data?.error || "Unable to save the funds review.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const money = (value) => value == null ? "—" : formatUsd(value);
+  const safe = !loading && !saving && !expired && funds?.safe_amount != null;
+  const blockers = expired ? ["The funds check expired. Refresh and review current Seamless balances."] : funds?.blockers || [];
+
+  return (
+    <section aria-labelledby="funds-overview" className="mb-4 rounded-xl border border-white/10 bg-white/[0.025] p-4">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="funds-overview" className="font-bold text-white">Funds overview</h2>
+        <p className="text-xs text-white/55">Seamless checked {formatDate(funds?.checked_at)}</p>
+      </div>
+      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          ["Seamless available", money(funds?.available_cash)],
+          ["Owed to players", money(funds?.player_liability)],
+          ["Cash coverage margin", money(funds?.coverage_margin)],
+          ["Safe business withdrawal", loading || saving ? "Checking…" : safe ? money(funds.safe_amount) : "Review required"],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-black/30 px-3 py-2.5">
+            <dt className="text-xs text-white/60">{label}</dt>
+            <dd className="mt-1 font-semibold text-white">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {!loading && !safe && (
+        <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-amber-200" role="status">
+          {(blockers.length ? blockers : ["Funds data is unavailable. Refresh the ledger to retry."]).map((reason) => <li key={reason}>{reason}</li>)}
+        </ul>
+      )}
+      <p className="mt-3 text-xs text-white/55">
+        Rolling reserve in ledger {money(funds?.ledger_reserve)}
+        {funds?.review && <> · In last Seamless review {money(funds.review.rolling_reserve)} · Reviewed {formatDate(funds.review.checked_at)}</>}
+      </p>
+      {safe && (
+        <p className="mt-1 text-xs text-white/55">
+          Keeps {money(funds.review.operating_buffer)} as an operating buffer and covers the {money(funds.review.transfer_fee)} transfer fee.
+        </p>
+      )}
+      <details className="mt-3 border-t border-white/10 pt-3">
+        <summary className="cursor-pointer text-sm font-semibold text-[#C9A84C]">Record a funds review</summary>
+        <form key={funds?.review?.checked_at || "new-review"} onSubmit={saveReview} className="mt-3 space-y-3">
+          <p className="text-xs leading-5 text-white/60">
+            Enter balances from the current Seamless dashboard. Check for pending refunds as well as outgoing payments.
+            Include expected payout, return, and operating costs in the buffer after accounting for amounts already covered.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {reviewFields.map(([key, label]) => (
+              <label key={key} className="grid content-start gap-1 text-xs text-white/70">
+                {label}
+                <input type="number" name={key} min="0" max="999999999.99" step="0.01" required
+                  defaultValue={key === "operating_buffer" || key === "transfer_fee" ? funds?.review?.[key] : undefined}
+                  className="h-9 w-full rounded-md border border-white/15 bg-[#111] px-2 text-sm text-white" />
+              </label>
+            ))}
+          </div>
+          {saveError && <p className="text-xs text-red-300" role="alert">{saveError}</p>}
+          <button type="submit" disabled={saving}
+            className="rounded-md bg-[#C9A84C] px-3 py-2 text-xs font-semibold text-black disabled:opacity-50">Save review</button>
+        </form>
+      </details>
+    </section>
+  );
+}
+
 export default function AdminTransactionLedger() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [rows, setRows] = useState([]);
   const [summary, setSummary] = useState(null);
+  const [funds, setFunds] = useState(null);
+  const [fundsLoading, setFundsLoading] = useState(true);
   const [options, setOptions] = useState({ types: [], statuses: [], provider_statuses: [] });
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -427,7 +531,7 @@ export default function AdminTransactionLedger() {
     ...rangeToDates(dateRange),
   }), [search, type, status, providerStatus, recordKind, dateRange, flaggedOnly]);
 
-  const load = async (requestedPage = page) => {
+  const load = async (requestedPage = page, filters = filterPayload) => {
     setLoading(true);
     setError("");
     try {
@@ -435,7 +539,7 @@ export default function AdminTransactionLedger() {
         mode: "list",
         page: requestedPage,
         page_size: PAGE_SIZE,
-        ...filterPayload,
+        ...filters,
       });
       const data = response.data || {};
       setRows(data.rows || []);
@@ -453,8 +557,26 @@ export default function AdminTransactionLedger() {
     }
   };
 
+  const loadFunds = async () => {
+    setFundsLoading(true);
+    try {
+      const response = await invokeAdminFunction("getAdminTransactionLedger", { mode: "funds_overview" });
+      setFunds(response.data || null);
+    } catch {
+      setFunds(null);
+    } finally {
+      setFundsLoading(false);
+    }
+  };
+
+  const toggleNeedsAttention = () => {
+    setFlaggedOnly(!flaggedOnly);
+    load(1, { ...filterPayload, flagged_only: !flaggedOnly });
+  };
+
   useEffect(() => {
     load(1);
+    loadFunds();
     // Initial load only. Filters are applied explicitly to avoid expensive re-querying on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -515,7 +637,7 @@ export default function AdminTransactionLedger() {
             </p>
           </div>
           <div className="flex gap-2">
-            <button onClick={() => load(page)} disabled={loading} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-white/60 hover:bg-white/5 disabled:opacity-40">
+            <button onClick={() => { load(page); loadFunds(); }} disabled={loading || fundsLoading} className="inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs font-semibold text-white/60 hover:bg-white/5 disabled:opacity-40">
               <RefreshCw size={13} className={loading ? "animate-spin" : ""} /> Refresh
             </button>
             <button onClick={exportCsv} disabled={exporting} className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#C9A84C]/25 bg-[#C9A84C]/10 px-3 text-xs font-semibold text-[#C9A84C] hover:bg-[#C9A84C]/15 disabled:opacity-40">
@@ -524,7 +646,12 @@ export default function AdminTransactionLedger() {
           </div>
         </div>
 
-        <SeamlessPaymentReport />
+        <FundsOverview funds={funds} loading={fundsLoading} refresh={loadFunds} />
+
+        <details className="mb-4 rounded-xl border border-white/10 px-4 py-3">
+          <summary className="cursor-pointer text-sm font-semibold text-white/75">Seamless payment report</summary>
+          <div className="mt-3"><SeamlessPaymentReport /></div>
+        </details>
 
         {sourceLimited && (
           <div className="mb-4 flex gap-2 rounded-xl border border-amber-300/20 bg-amber-300/[0.07] p-3 text-xs leading-5 text-amber-100/70">
@@ -536,12 +663,11 @@ export default function AdminTransactionLedger() {
 
         <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           {[
-            ["Records", summary?.total_records ?? 0, "Matching current filters"],
-            ["Deposits", formatUsd(summary?.deposits), "Wallet principal"],
+            ["Settled deposits", formatUsd(summary?.settled_deposits), "Wallet principal credited"],
+            ["Pending deposits", formatUsd(summary?.pending_deposits), "Wallet principal awaiting credit"],
             ["Withdrawals", formatUsd(summary?.withdrawals), "Requested outflow"],
             ["Platform fees", formatUsd(summary?.platform_fees), "Net recorded fees"],
             ["In flight", summary?.in_flight_records ?? 0, "Pending / processing"],
-            ["Flagged", summary?.flagged_records ?? 0, "Needs attention"],
           ].map(([label, value, note]) => (
             <div key={label} className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
               <p className="text-[9px] font-semibold uppercase tracking-wider text-white/30">{label}</p>
@@ -552,7 +678,13 @@ export default function AdminTransactionLedger() {
         </div>
 
         <div className="mb-4 rounded-xl border border-white/[0.06] bg-white/[0.025] p-3">
-          <div className="grid gap-2 lg:grid-cols-[minmax(260px,2fr)_repeat(5,minmax(120px,1fr))_auto]">
+          <div className="mb-2 flex">
+            <button type="button" aria-pressed={flaggedOnly} disabled={loading} onClick={toggleNeedsAttention}
+              className="inline-flex items-center gap-2 rounded-lg border border-amber-300/25 px-3 py-2 text-xs font-semibold text-amber-200 aria-pressed:bg-amber-300/15 disabled:opacity-50">
+              <CircleAlert size={14} /> Needs attention{flaggedOnly ? " · On" : ""}
+            </button>
+          </div>
+          <div className="grid gap-2 lg:grid-cols-[minmax(220px,2fr)_repeat(5,minmax(105px,1fr))_auto]">
             <div className="relative">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25" />
               <input
@@ -578,22 +710,21 @@ export default function AdminTransactionLedger() {
             <select value={dateRange} onChange={(event) => setDateRange(event.target.value)} className="h-9 rounded-lg border border-white/10 bg-[#111] px-2 text-xs text-white/60 focus:outline-none">
               <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="all">All available</option>
             </select>
-            <label className="flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-white/50"><input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="accent-[#C9A84C]" /> Flagged</label>
             <button onClick={applyFilters} disabled={loading} className="h-9 rounded-lg bg-[#C9A84C] px-4 text-xs font-bold text-black hover:opacity-90 disabled:opacity-50">Apply</button>
           </div>
         </div>
 
         <div className="overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.02]">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1280px] text-left text-xs">
+            <table className="w-full min-w-[820px] text-left text-xs">
               <thead className="border-b border-white/[0.06] bg-white/[0.02] text-[9px] uppercase tracking-wider text-white/30">
                 <tr>
-                  <th className="p-3">Date</th><th className="p-3">User</th><th className="p-3">Type</th><th className="p-3 text-right">Amount</th><th className="p-3">ChessBet</th><th className="p-3">Provider</th><th className="p-3">Ledger</th><th className="p-3">Transaction ID</th><th className="p-3">Trail</th><th className="p-3"></th>
+                  <th className="p-3">Date</th><th className="p-3">User</th><th className="p-3">Type</th><th className="p-3 text-right">Amount</th><th className="p-3">ChessBet</th><th className="p-3">Provider</th><th className="p-3">Ledger</th><th className="p-3 text-right">Details</th>
                 </tr>
               </thead>
               <tbody>
-                {loading && rows.length === 0 && <tr><td colSpan={10} className="p-14 text-center"><Loader2 className="mx-auto animate-spin text-[#C9A84C]" size={22} /></td></tr>}
-                {!loading && rows.length === 0 && <tr><td colSpan={10} className="p-14 text-center text-sm text-white/25">No transactions match these filters.</td></tr>}
+                {loading && rows.length === 0 && <tr><td colSpan={8} className="p-14 text-center"><Loader2 className="mx-auto animate-spin text-[#C9A84C]" size={22} /></td></tr>}
+                {!loading && rows.length === 0 && <tr><td colSpan={8} className="p-14 text-center text-sm text-white/25">No transactions match these filters.</td></tr>}
                 {rows.map((row) => (
                   <tr key={row.key} onClick={() => setSelected(row)} className="cursor-pointer border-b border-white/[0.045] last:border-0 hover:bg-white/[0.025]">
                     <td className="p-3"><p className="whitespace-nowrap text-white/55">{formatDate(row.occurred_at)}</p><p className="mt-0.5 text-[9px] text-white/20">{row.record_kind === "ledger_batch" ? "System posting" : humanize(row.direction)}</p></td>
@@ -603,9 +734,15 @@ export default function AdminTransactionLedger() {
                     <td className="p-3"><StatusPill value={row.status} /><div className="mt-1"><StatusPill value={row.integration_status} /></div></td>
                     <td className="p-3"><StatusPill value={row.provider_status} />{row.funding_source_mask && <p className="mt-1 text-[9px] text-white/25">••••{row.funding_source_mask}</p>}</td>
                     <td className="p-3"><StatusPill value={row.ledger_status} /><p className={`mt-1 text-[9px] ${row.ledger_balanced === false ? "text-red-300" : "text-white/25"}`}>{row.ledger_balanced == null ? "No journal" : row.ledger_balanced ? `${row.ledger_leg_count ?? "—"} legs · balanced` : "Out of balance"}</p></td>
-                    <td className="p-3 font-mono text-[10px] text-white/40">{shortId(row.transaction_id, 10, 6)}</td>
-                    <td className="p-3"><div className="space-y-0.5 text-[9px] text-white/30"><p>Provider: {shortId(row.provider_reference_id)}</p><p>Group: {shortId(row.ledger_group_id)}</p><p>Match: {shortId(row.match_id)}</p></div></td>
-                    <td className="p-3 text-right">{row.flags?.length > 0 ? <span title={row.flags.join(", ")}><CircleAlert size={15} className="ml-auto text-red-300" /></span> : <ChevronRight size={15} className="ml-auto text-white/15" />}</td>
+                    <td className="p-3 text-right">
+                      <button type="button" onClick={(event) => { event.stopPropagation(); setSelected(row); }}
+                        aria-label={row.flags?.length ? "View flagged transaction" : "View transaction details"}
+                        className="rounded p-1 align-middle hover:bg-white/10">
+                        {row.flags?.length > 0
+                          ? <CircleAlert size={15} className="text-amber-200" />
+                          : <ChevronRight size={15} className="text-white/50" />}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
