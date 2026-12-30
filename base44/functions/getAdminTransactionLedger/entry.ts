@@ -439,7 +439,7 @@ async function readFundsOverview(service) {
   if ([wallets, accounts, entries, transactions, seamlessOperations].some((rows) => rows.length >= SOURCE_LIMIT)) {
     issues.push('The ledger scan is incomplete.');
   }
-  if (audit.requires_manual_review || !accounts.some((account) => account.account_name === 'settlement')) {
+  if (audit.requires_manual_review) {
     issues.push('The internal ledger audit needs review.');
   }
   const openOutgoing = transactions.some((transaction) =>
@@ -462,6 +462,10 @@ async function readFundsOverview(service) {
   const snapshot = snapshots[0];
   const settlementEntries = entries.filter((entry) => entry.ledger_account === 'settlement');
   const ledger = calculateSettlementInvariant(wallets, accounts, settlementEntries);
+  const projectedSettlement = accounts.find((account) => account.account_name === 'settlement')?.balance;
+  if (typeof projectedSettlement !== 'number' || Math.round(-projectedSettlement * 100) !== Math.round(ledger.rhs * 100)) {
+    issues.push('The settlement account balance differs from the journal.');
+  }
   if (snapshot && settlementEntries.some((entry) => dateMs(entry.created_date) > dateMs(snapshot.as_of))) {
     issues.push('The settlement journal changed after the latest Seamless cash check.');
   }
