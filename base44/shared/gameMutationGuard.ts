@@ -8,11 +8,17 @@ export function guardGameMutations(base44: any, options: { waitForLease?: boolea
   const entity = base44.asServiceRole.entities.Game;
   const snapshots = new Map();
   const presenceSnapshots = new Map();
+  const contactSnapshots = new Map();
+  const contactKey = (game: any, side: string) => JSON.stringify([
+    game[side+'_last_seen_at'], game[side+'_disconnected_at'], game[side+'_disconnect_policy_version'],
+    game.disconnect_timeout_candidate_color === side ? game.disconnect_timeout_candidate_at : null
+  ]);
   const presenceFields = ['white_last_seen_at','black_last_seen_at','white_disconnected_at','black_disconnected_at','white_disconnect_policy_version','black_disconnect_policy_version','disconnect_timeout_candidate_at','disconnect_timeout_candidate_color'];
   const presenceFingerprint = (game: any) => JSON.stringify(presenceFields.map(key => game?.[key] ?? null));
   const remember = (game: any) => {
     if (game?.id && !snapshots.has(game.id)) snapshots.set(game.id, fingerprint(game));
     if (game?.id) presenceSnapshots.set(game.id, presenceFingerprint(game));
+    if (game?.id) contactSnapshots.set(game.id, {white:contactKey(game,'white'), black:contactKey(game,'black')});
     return game;
   };
   const guarded = new Proxy(entity, {
@@ -38,19 +44,26 @@ export function guardGameMutations(base44: any, options: { waitForLease?: boolea
         try {
           const latest = await target.get(id);
           if (!latest || fingerprint(latest) !== snapshots.get(id))
-            throw Object.assign(new Error('Game state changed; reconnect to the latest position.'), {status:409});
+            throw Object.assign(new Error('Game state changed; reconnect to the latest position.'), {status:409, code:'position_changed'});
           // Presence writes and disconnect results must use the most recent
           // contact state. Legal moves still ignore unrelated heartbeat changes.
           const presenceSensitive = patch.end_reason === 'disconnect_timeout' ||
             (!patch.fen && presenceFields.some(key => Object.hasOwn(patch, key)));
-          if (presenceSensitive && presenceFingerprint(latest) !== presenceSnapshots.get(id))
-            throw Object.assign(new Error('Player connection changed; retry with the latest state.'), {status:409});
+          // Only an isolated own-side contact may merge past the other side's
+          // check-in. Candidate changes, disconnect marks and results stay strict.
+          const side = ['white','black'].find(color =>
+            patch[color+'_last_seen_at'] && patch[color+'_disconnected_at'] === '' &&
+            Object.keys(patch).every(key => [color+'_last_seen_at',color+'_disconnected_at',
+              color+'_disconnect_policy_version',color+'_reconnected_at',color+'_total_disconnected_ms'].includes(key)));
+          if (presenceSensitive && presenceFingerprint(latest) !== presenceSnapshots.get(id) &&
+              !(side && contactKey(latest,side) === contactSnapshots.get(id)?.[side]))
+            throw Object.assign(new Error('Player connection changed; retry with the latest state.'), {status:409, code:'contact_changed'});
           if (!await refreshContestLocks(scope, [], owner))
             throw Object.assign(new Error('Game update could not be confirmed. Reconnect before trying again.'), {status:503});
           const updated = await target.update(id, patch);
           snapshots.set(id, fingerprint(updated));
           presenceSnapshots.set(id, presenceFingerprint(updated));
-          return updated;
+          return remember(updated);
         } finally {
           // A release failure cannot turn an already-committed move into a failed response.
           await releaseMatchLock(scope, owner).catch(() => {});

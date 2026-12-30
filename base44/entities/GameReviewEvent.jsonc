@@ -1,0 +1,60 @@
+{
+  "name": "GameReviewEvent",
+  "type": "object",
+  "properties": {
+    "game_id": {
+      "type": "string"
+    },
+    "match_id": {
+      "type": "string"
+    },
+    "actor_id": {
+      "type": "string"
+    },
+    "side": {
+      "type": "string"
+    },
+    "occurred_at": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "ply": {
+      "type": "number"
+    },
+    "elapsed_ms": {
+      "type": "number"
+    },
+    "attempts": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "game_id",
+    "match_id",
+    "actor_id",
+    "occurred_at",
+    "kind",
+    "request_id"
+  ],
+  "rls": {
+    "create": false,
+    "update": false,
+    "delete": false,
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

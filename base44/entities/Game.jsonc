@@ -1,6 +1,10 @@
 {
   "name": "Game",
   "properties": {
+    "resignation_receipt": {
+      "type": "string",
+      "description": "Server receipt stored with the resignation result. UI confirmation is client-reported."
+    },
     "black_disconnected_at": {
       "description": "Server observation time when Black's game heartbeat became stale. The reconnect timer starts conservatively here and clears on a fresh heartbeat.",
       "format": "date-time",
