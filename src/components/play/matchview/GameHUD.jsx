@@ -124,9 +124,18 @@ export default function GameHUD({
   }, [drawOfferedByMe, game?.status, toast]);
 
   const handleResign = async () => {
+    if (resigning || game?.status !== "active") return;
     setResigning(true);
     try {
-      await base44.functions.invoke("resignGame", { gameId: game.id });
+      const { data } = await base44.functions.invoke("resignGame", { gameId: game.id, confirmation: "dialog_v1" });
+      if (data?.game) onGameSync?.(data.game);
+    } catch {
+      const latest = await base44.entities.Game.get(game.id).catch(() => null);
+      if (latest) onGameSync?.(latest);
+      if (latest?.status !== "completed") toast({
+        title: "Resignation not confirmed",
+        description: "Check the current game status before trying again.",
+      });
     } finally {
       setResigning(false);
       setShowResignConfirm(false);
