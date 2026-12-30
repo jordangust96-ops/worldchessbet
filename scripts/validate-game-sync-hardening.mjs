@@ -1,3 +1,4 @@
+import { gameReview } from '../base44/shared/gameReview.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { transform } from 'esbuild';
@@ -18,12 +19,13 @@ const guardGameMutations = new Function('acquireMatchLock','releaseMatchLock','r
 const initial = () => ({id:'g',match_id:'m',launch_epoch:2,status:'active',result:'unfinished',fen:new Chess().fen(),move_log:[],pgn:'',white_time_ms:900000,black_time_ms:900000,turn_started_at:new Date().toISOString()});
 let record=initial(), writes=0;
 const entity = {get:async()=>structuredClone(record),filter:async()=>[structuredClone(record)],update:async(id,patch)=>{await pause();writes++;record={...record,...structuredClone(patch)};return structuredClone(record);}};
+const audit=[];
 const match={id:'m',player1_id:'w',player2_id:'b'};
-function client(userId='w'){return {auth:{me:async()=>({id:userId})},asServiceRole:{entities:{Game:entity,Match:{get:async()=>match}}}};}
+function client(userId='w'){return {auth:{me:async()=>({id:userId})},asServiceRole:{entities:{Game:entity,GameReviewEvent:{create:async row=>audit.push(row)},Match:{get:async()=>match}}}};}
 async function handler(name,userId='w'){
  let text=stripImports(await readFile('base44/functions/'+name+'/entry.ts','utf8'));
  text=(await transform(text,{loader:'ts',format:'esm'})).code;
- let fn; new Function('Deno','createClientFromRequest','Chess','guardGameMutations',text)({serve:f=>{fn=f;}},()=>client(userId),Chess,guardGameMutations); return fn;
+ let fn; new Function('Deno','createClientFromRequest','Chess','guardGameMutations','gameReview',text)({serve:f=>{fn=f;}},()=>client(userId),Chess,guardGameMutations,gameReview); return fn;
 }
 const request = body => new Request('https://test.invalid',{method:'POST',body:JSON.stringify(body)});
 const move=await handler('submitMove');
@@ -49,6 +51,21 @@ record=initial();writes=0;
 const resign=await handler('resignGame');
 await Promise.all([move(request({gameId:'g',from:'e2',to:'e4',expectedFen:record.fen})),resign(request({gameId:'g'}))]);
 assert.equal(writes,1);
+
+record=initial();writes=0;
+const blackResign=await handler('resignGame','b');
+const accepted=await blackResign(request({gameId:'g',confirmation:'dialog_v1',actor_id:'w'}));
+assert.equal(accepted.status,200);
+const receipt=JSON.parse(record.resignation_receipt);
+assert.equal(receipt.actor_id,'b');assert.equal(receipt.source,'dialog_reported');
+assert.equal(receipt.completed_at,record.completed_at);assert.equal(record.winner_id,'w');
+assert.ok(audit.some(row=>row.request_id===receipt.request_id&&row.outcome==='committed'));
+await blackResign(request({gameId:'g'}));assert.equal(writes,1);
+assert.equal(JSON.parse(record.resignation_receipt).request_id,receipt.request_id);
+record=initial();writes=0;
+const outsider=await handler('resignGame','stranger');
+assert.equal((await outsider(request({gameId:'g'}))).status,403);assert.equal(writes,0);
+await resign(request({gameId:'g'}));assert.equal(JSON.parse(record.resignation_receipt).source,'source_unknown');
 
 // A stale sweep must not overwrite a move committed after its snapshot.
 record=initial();const sweep=guardGameMutations(client());await sweep.asServiceRole.entities.Game.filter({});

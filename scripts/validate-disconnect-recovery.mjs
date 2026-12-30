@@ -1,3 +1,4 @@
+import { gameReview } from '../base44/shared/gameReview.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { transform } from 'esbuild';
@@ -20,7 +21,8 @@ const guard = new Function('acquireMatchLock','releaseMatchLock','refreshContest
   async(key,ids,owner)=>locks.get(key)===owner,webcrypto);
 const entity={get:async()=>{if(beforeUpdateRead){const fn=beforeUpdateRead;beforeUpdateRead=null;fn();}return structuredClone(record);},
   update:async(id,patch)=>{writes++;record={...record,...structuredClone(patch)};return structuredClone(record);}};
-const client=()=>({auth:{me:async()=>caller?{id:caller}:null},asServiceRole:{entities:{Game:entity,Match:{get:async()=>match}}}});
+const audit=[];
+const client=()=>({auth:{me:async()=>caller?{id:caller}:null},asServiceRole:{entities:{Game:entity,GameReviewEvent:{create:async row=>audit.push(row)},Match:{get:async()=>match}}}});
 const reset=()=>{record=initial();writes=0;now=t;caller='white';locks.clear();};
 const policy=()=>checkDisconnectTimeout(guard(client()),record,match,now);
 reset();
@@ -88,9 +90,9 @@ assert.equal(record.fen,'position w - - 0 16');
 let heartbeat;
 const NativeDate=Date;
 class FakeDate extends NativeDate { static now(){return now;} }
-new Function('Deno','createClientFromRequest','guardGameMutations','checkDisconnectTimeout','getDisconnectState','Date',
+new Function('Deno','createClientFromRequest','guardGameMutations','checkDisconnectTimeout','getDisconnectState','Date','gameReview',
   strip(await readFile('base44/functions/gameHeartbeat/entry.ts','utf8')))(
-    {serve:fn=>{heartbeat=fn;}},client,guard,checkDisconnectTimeout,getDisconnectState,FakeDate);
+    {serve:fn=>{heartbeat=fn;}},client,guard,checkDisconnectTimeout,getDisconnectState,FakeDate,gameReview);
 const req=()=>new Request('https://test.invalid',{method:'POST',body:JSON.stringify({gameId:'g'})});
 reset();await policy();now=t+68001;record.white_last_seen_at=iso(now);caller='black';
 assert.equal((await heartbeat(req())).status,200);
@@ -105,7 +107,20 @@ caller=null;assert.equal((await heartbeat(req())).status,401);
 reset();record.black_last_seen_at=iso(now);
 const firstContact=heartbeat(req());caller='black';
 const responses=await Promise.all([firstContact,heartbeat(req())]);
-assert.ok(responses.every(r=>[200,409].includes(r.status)));
+assert.ok(responses.every(r=>r.status===200));
+const left=guard(client()).asServiceRole.entities.Game;
+const right=guard(client()).asServiceRole.entities.Game;
+await left.get('g');await right.get('g');
+await left.update('g',{white_last_seen_at:iso(t+1),white_disconnected_at:''});
+await right.update('g',{black_last_seen_at:iso(t+2),black_disconnected_at:''});
+assert.equal(record.white_last_seen_at,iso(t+1));assert.equal(record.black_last_seen_at,iso(t+2));
+reset();caller='black';
+const realGet=entity.get;
+let reads=0;
+entity.get=async()=>{if(++reads===2)record.black_last_seen_at=iso(t-1000);return realGet();};
+assert.equal((await heartbeat(req())).status,200);
+entity.get=realGet;
+assert.ok(audit.some(row=>row.kind==='heartbeat' && row.actor_id==='black' && row.outcome==='recovered' && row.reason==='contact_changed' && row.attempts===2));
 assert.equal(record.status,'active');
 assert.equal((await heartbeat(req())).status,200,'a colliding contact succeeds after a fresh read');
 assert.equal(record.black_last_seen_at,iso(now));
