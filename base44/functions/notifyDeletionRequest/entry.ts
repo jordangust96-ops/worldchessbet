@@ -14,7 +14,7 @@ Deno.serve(async (req) => {
     if (!row || row.id !== requestId || row.status === 'completed') return Response.json({skipped:true});
     const test = row.user_id === 'system:deletion-notification-test' && !row.contact_email;
     const ref = requestId.slice(-8).toUpperCase();
-    const fmt = (s) => Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString('en-US',{timeZone:'America/Detroit',dateStyle:'medium',timeStyle:'short'})+' ET' : 'Check the request in the admin queue';
+    const fmt = (s: string) => Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString('en-US',{timeZone:'America/Detroit',dateStyle:'medium',timeStyle:'short'})+' ET' : 'Check the request in the admin queue';
     const title = test ? '[TEST] ChessBet deletion alert' : 'ChessBet: New account deletion request';
     const result = await svc.integrations.Core.SendEmail({
       to:'hello@worldchessbet.com', from_name:'ChessBet Operations',
