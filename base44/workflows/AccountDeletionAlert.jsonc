@@ -1,0 +1,39 @@
+{
+  "name": "Account Deletion Alert",
+  "description": "Email ChessBet support when a deletion request is created. Does not modify accounts or settle funds.",
+  "trigger": {
+    "condition": null,
+    "config": {
+      "trigger_type": "entity",
+      "entity_name": "AccountDeletionRequest",
+      "events": [
+        "create"
+      ]
+    }
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "account_deletion_alert",
+      "version": "1.0.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "notify_support": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "notifyDeletionRequest",
+            "args": {
+              "requestId": "${ .trigger.entity_id }"
+            }
+          },
+          "then": "end",
+          "x-base44": {
+            "title": "Email ChessBet support"
+          }
+        }
+      }
+    ]
+  }
+}
