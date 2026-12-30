@@ -10,7 +10,7 @@ export function withdrawalReviewCents(value) {
 
 export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger, issues }) {
   const providerCash = withdrawalReviewCents(snapshot?.available_balance);
-  const liability = withdrawalReviewCents(ledger?.userTotal);
+  const liability = Number.isFinite(ledger?.userTotal) ? Math.round(ledger.userTotal * 100) : null;
   const journalCash = withdrawalReviewCents(ledger?.rhs);
   const reserve = withdrawalReviewCents(ledger?.rollingReserve);
   const reviewCash = withdrawalReviewCents(review?.available_cash);
@@ -29,6 +29,8 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
   } else if (journalCash == null || providerCash !== journalCash) {
     blockers.push('Seamless available cash differs from the settlement journal.');
   }
+
+  if (liability == null || liability < 0) blockers.push('Player wallet liabilities could not be verified.');
 
   if (providerCash != null && liability != null && providerCash < liability) {
     blockers.push('Seamless available cash is below player wallet liabilities.');
@@ -60,6 +62,9 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
     ledger_reserve: reserve == null ? null : reserve / 100,
     safe_amount: safeAmount,
     checked_at: snapshot?.as_of || null,
+    valid_until: safeAmount == null ? null : new Date(
+      Math.min(Date.parse(snapshot.as_of), Date.parse(review.checked_at)) + WITHDRAWAL_REVIEW_MAX_AGE_MS
+    ).toISOString(),
     review: review || null,
     blockers,
   };
