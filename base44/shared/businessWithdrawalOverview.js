@@ -1,0 +1,66 @@
+// A business withdrawal decision uses whole cents and requires current evidence.
+export const WITHDRAWAL_REVIEW_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+export const WITHDRAWAL_REVIEW_EVENT = 'financial.business_withdrawal_review';
+
+export function withdrawalReviewCents(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  if (!/^\d{1,9}(?:\.\d{1,2})?$/.test(String(value))) return null;
+  return Math.round(Number(value) * 100);
+}
+
+export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger, issues }) {
+  const providerCash = withdrawalReviewCents(snapshot?.available_balance);
+  const liability = withdrawalReviewCents(ledger?.userTotal);
+  const journalCash = withdrawalReviewCents(ledger?.rhs);
+  const reserve = withdrawalReviewCents(ledger?.rollingReserve);
+  const reviewCash = withdrawalReviewCents(review?.available_cash);
+  const observedReserve = withdrawalReviewCents(review?.rolling_reserve);
+  const pendingOutgoing = withdrawalReviewCents(review?.pending_outgoing);
+  const buffer = withdrawalReviewCents(review?.operating_buffer);
+  const fee = withdrawalReviewCents(review?.transfer_fee);
+  const fresh = (date) => {
+    const age = Date.parse(checkedAt) - Date.parse(date);
+    return age >= 0 && age <= WITHDRAWAL_REVIEW_MAX_AGE_MS;
+  };
+  const blockers = [...issues];
+
+  if (providerCash == null || !fresh(snapshot?.as_of)) {
+    blockers.push('The latest Seamless cash check is missing or older than two hours.');
+  } else if (journalCash == null || providerCash !== journalCash) {
+    blockers.push('Seamless available cash differs from the settlement journal.');
+  }
+
+  if (providerCash != null && liability != null && providerCash < liability) {
+    blockers.push('Seamless available cash is below player wallet liabilities.');
+  }
+
+  if (!review || !fresh(review.checked_at)) {
+    blockers.push('Record a current Seamless balance review and confirm the fees and operating buffer.');
+  } else {
+    if (reviewCash == null || reviewCash !== journalCash || reviewCash !== providerCash) {
+      blockers.push('The reviewed available cash differs from the hourly balance or settlement journal.');
+    }
+    if (observedReserve == null || observedReserve !== reserve) {
+      blockers.push('The reviewed Seamless rolling reserve differs from the ledger.');
+    }
+    if (pendingOutgoing == null || pendingOutgoing > 0) {
+      blockers.push('Confirm that Seamless has no unresolved outgoing payments or refunds.');
+    }
+    if (buffer == null || fee == null) blockers.push('Confirm the operating buffer and transfer fee.');
+  }
+
+  const safeAmount = blockers.length === 0 && providerCash != null && liability != null
+    ? Math.max(0, providerCash - liability - buffer - fee) / 100
+    : null;
+
+  return {
+    available_cash: providerCash == null ? null : providerCash / 100,
+    player_liability: liability == null ? null : liability / 100,
+    coverage_margin: providerCash == null || liability == null ? null : (providerCash - liability) / 100,
+    ledger_reserve: reserve == null ? null : reserve / 100,
+    safe_amount: safeAmount,
+    checked_at: snapshot?.as_of || null,
+    review: review || null,
+    blockers,
+  };
+}
