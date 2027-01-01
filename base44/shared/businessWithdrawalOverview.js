@@ -72,11 +72,12 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
   }
 
   const safeAmount = blockers.length === 0 && providerCash != null && liability != null
-    ? Math.max(0, Math.min(providerCash - liability - clearing - uncoveredCosts - buffer - fee, distributable, grossRevenue)) / 100
+    ? Math.max(0, Math.min(providerCash - liability - clearing - uncoveredCosts - buffer - fee, distributable - fee, grossRevenue - fee)) / 100
     : null;
 
   return {
     available_cash: providerCash == null ? null : providerCash / 100,
+    pending_cash: withdrawalReviewCents(snapshot?.pending_balance) == null ? null : withdrawalReviewCents(snapshot.pending_balance) / 100,
     player_liability: liability == null ? null : liability / 100,
     coverage_margin: providerCash == null || liability == null ? null : (providerCash - liability) / 100,
     ledger_reserve: reserve == null ? null : reserve / 100,
