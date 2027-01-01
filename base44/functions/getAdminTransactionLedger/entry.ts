@@ -2,9 +2,11 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.41';
 import { requireAdminMfa } from '../../shared/mfa.ts';
 import { auditLedgerSnapshot, calculateSettlementInvariant } from '../../shared/ledgerIntegrityPure.js';
 import { recordIntegrationEvent } from '../../shared/integrationEvents.ts';
+import { postLedgerLegs } from '../../shared/ledger.ts';
 import {
   businessWithdrawalOverview,
   withdrawalReviewCents,
+  ledgerEconomicsSignature,
   WITHDRAWAL_REVIEW_EVENT,
 } from '../../shared/businessWithdrawalOverview.js';
 
@@ -472,16 +474,19 @@ async function readFundsOverview(service) {
 
   const event = reviews[0];
   const review = event ? { ...JSON.parse(event.event_data_json), checked_at: event.occurred_at } : null;
-  return businessWithdrawalOverview({ snapshot, review, checkedAt: new Date().toISOString(), ledger, issues });
+  return { ...businessWithdrawalOverview({ snapshot, review, checkedAt: new Date().toISOString(), ledger, issues }), ledger_signature: ledgerEconomicsSignature(ledger) };
 }
 
 async function recordWithdrawalReview(base44, admin, body) {
-  const fields = ['available_cash', 'rolling_reserve', 'pending_outgoing', 'operating_buffer', 'transfer_fee'];
+  const fields = ['available_cash', 'rolling_reserve', 'pending_outgoing', 'operating_buffer', 'transfer_fee', 'uncovered_payment_costs', 'net_distributable_earnings'];
   const cents = fields.map((field) => withdrawalReviewCents(body?.[field]));
   const reviewId = String(body?.review_id || '');
-  if (cents.some((value) => value == null) || !/^[a-f0-9-]{36}$/i.test(reviewId)) {
-    return Response.json({ error: 'Enter all five amounts in dollars and cents.' }, { status: 400 });
+  const billingReconciled = body?.billing_reconciled === true || body?.billing_reconciled === 'on';
+  const billingEvidence = String(body?.billing_evidence || '').trim();
+  if (cents.some((value) => value == null) || !/^[a-f0-9-]{36}$/i.test(reviewId) || !billingReconciled || billingEvidence.length < 10 || billingEvidence.length > 1000) {
+    return Response.json({ error: 'Enter all seven amounts, confirm billing reconciliation and identify the billing/bank evidence.' }, { status: 400 });
   }
+  const current = await readFundsOverview(base44.asServiceRole.entities);
   const event = await recordIntegrationEvent(base44, {
     eventType: WITHDRAWAL_REVIEW_EVENT,
     aggregateType: 'ledger_group',
@@ -491,10 +496,50 @@ async function recordWithdrawalReview(base44, admin, body) {
     actorType: 'administrator',
     actorId: admin.id,
     status: 'recorded',
-    eventData: Object.fromEntries(fields.map((field, index) => [field, cents[index] / 100])),
+    eventData: { ...Object.fromEntries(fields.map((field, index) => [field, cents[index] / 100])), economics_review_version: 1, billing_reconciled: true, billing_evidence: billingEvidence, ledger_signature: current.ledger_signature },
   });
   if (!event) return Response.json({ error: 'Unable to save the funds review.' }, { status: 503 });
   return Response.json({ review_id: reviewId });
+}
+
+// Historical, independently verified Novo-funded transfers. There is no payment
+// API call here, and no user, settlement or revenue leg. Stable group IDs make
+// retries safe even if materialization is interrupted.
+async function postVerifiedReserveCorrections(base44, admin, body) {
+  if (body?.confirm !== 'NOVO_RESERVE_10047_10051') {
+    return Response.json({ error: 'Explicit reserve correction confirmation required.' }, { status: 400 });
+  }
+  const service = base44.asServiceRole.entities;
+  const corrections = [{ id: '10047', date: '2026-12-29' }, { id: '10051', date: '2026-12-31' }];
+  for (const correction of corrections) {
+    const groupId = 'seamless:merchant:novo-reserve:' + correction.id;
+    const guard = async () => {
+      const journals = await service.LedgerJournalBatch.filter({ launch_epoch: 2 }, '-created_at', SOURCE_LIMIT);
+      if (journals.length >= SOURCE_LIMIT) throw new Error('reserve_correction_scan_incomplete');
+      if (!journals.some(row => row.ledger_group_id === 'seamless:merchant:cash-reconciliation:2026-12-28')) throw new Error('reserve_baseline_missing');
+      const duplicate = journals.some(row => row.ledger_group_id !== groupId &&
+        new RegExp('(^|[^0-9])' + correction.id + '([^0-9]|$)').test(String(row.external_reference_id || '')));
+      if (duplicate) throw new Error('reserve_reference_already_recorded');
+      return true;
+    };
+    await postLedgerLegs(base44, {
+      groupId, actor: 'system', actorId: 'verified-novo-reserve-reconciliation',
+      triggerEvent: 'seamless_merchant_reserve_reconciliation',
+      externalRefType: 'provider_transfer', externalRefId: 'Seamless ' + correction.id + '; Novo 4182; ' + correction.date,
+      legs: [
+        { ledgerAccount: 'seamless_rolling_reserve', transactionType: 'settlement_reconciliation', debit: 1.12 },
+        { ledgerAccount: 'merchant_bank_funding', transactionType: 'settlement_reconciliation', credit: 1.12 },
+      ],
+      updateTransactions: false, beforePost: guard,
+    });
+    await recordIntegrationEvent(base44, {
+      eventType: 'financial.verified_reserve_correction', aggregateType: 'ledger_group', aggregateId: groupId,
+      correlationId: groupId, idempotencyKey: groupId + ':admin-evidence', actorType: 'administrator', actorId: admin.id,
+      ledgerGroupId: groupId, status: 'recorded', amount: 1.12,
+      eventData: { provider_transfer: correction.id, date: correction.date, bank_last_four: '4182', source: 'verified Seamless transaction detail' },
+    });
+  }
+  return Response.json({ posted: corrections.map(row => row.id), funds: await readFundsOverview(service) });
 }
 
 async function detailResponse(service, body) {
@@ -673,6 +718,7 @@ Deno.serve(async (req) => {
     if (body?.mode === 'detail') return await detailResponse(service, body);
     if (body?.mode === 'funds_overview') return Response.json(await readFundsOverview(service));
     if (body?.mode === 'record_funds_review') return await recordWithdrawalReview(base44, admin, body);
+    if (body?.mode === 'post_verified_reserve_corrections') return await postVerifiedReserveCorrections(base44, admin, body);
 
     const index = await loadIndex(service);
     const walletRows = index.transactions.map((transaction) => buildTransactionRow(transaction, index));
