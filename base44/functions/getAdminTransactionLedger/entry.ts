@@ -427,7 +427,7 @@ function buildSummary(rows) {
 }
 
 async function readFundsOverview(service) {
-  const [snapshots, reviews, wallets, accounts, entries, transactions, seamlessOperations] = await Promise.all([
+  const [snapshots, reviews, wallets, accounts, entries, transactions, seamlessOperations, billingEvidence] = await Promise.all([
     service['seamless-merchant-balance-snapshot'].filter({ source: 'seamless_api', provider_key: 'seamless_ach' }, '-as_of', 1),
     service.IntegrationEvent.filter({ event_type: WITHDRAWAL_REVIEW_EVENT }, '-occurred_at', 1),
     service.Wallet.list('created_date', SOURCE_LIMIT),
@@ -435,8 +435,12 @@ async function readFundsOverview(service) {
     service.LedgerEntry.filter({ launch_epoch: 2 }, '-created_date', SOURCE_LIMIT),
     service.WalletTransaction.filter({ launch_epoch: 2 }, '-created_date', SOURCE_LIMIT),
     service.SeamlessOperation.list('-updated_at', SOURCE_LIMIT),
+    service.IntegrationEvent.filter({ event_type: 'financial.seamless_paid_bill_evidence' }, '-occurred_at', 100),
   ]);
   const issues = [];
+  const reserveCorrectionsRecorded = ['10047', '10051'].every(id => entries.filter(row => row.ledger_group_id === 'seamless:merchant:novo-reserve:' + id).length === 2);
+  const billsRecorded = ['54720', '54792', '54878'].every(id => billingEvidence.some(row => row.aggregate_id === 'seamless:bill:' + id));
+  if (!reserveCorrectionsRecorded || !billsRecorded) issues.push('Verified December reserve transfers or paid billing evidence still need to be recorded.');
   const audit = auditLedgerSnapshot({ entries, wallets, accounts, transactions, seamlessOperations });
   if ([wallets, accounts, entries, transactions, seamlessOperations].some((rows) => rows.length >= SOURCE_LIMIT)) {
     issues.push('The ledger scan is incomplete.');
@@ -474,7 +478,7 @@ async function readFundsOverview(service) {
 
   const event = reviews[0];
   const review = event ? { ...JSON.parse(event.event_data_json), checked_at: event.occurred_at } : null;
-  return { ...businessWithdrawalOverview({ snapshot, review, checkedAt: new Date().toISOString(), ledger, issues }), ledger_signature: ledgerEconomicsSignature(ledger) };
+  return { ...businessWithdrawalOverview({ snapshot, review, checkedAt: new Date().toISOString(), ledger, issues }), ledger_signature: ledgerEconomicsSignature(ledger), december_items_recorded: reserveCorrectionsRecorded && billsRecorded };
 }
 
 async function recordWithdrawalReview(base44, admin, body) {
@@ -538,6 +542,22 @@ async function postVerifiedReserveCorrections(base44, admin, body) {
       ledgerGroupId: groupId, status: 'recorded', amount: 1.12,
       eventData: { provider_transfer: correction.id, date: correction.date, bank_last_four: '4182', source: 'verified Seamless transaction detail' },
     });
+  }
+  // These are paid operating-cost evidence records, not cash debits or
+  // guessed clearing allocations. Reconcile prior expense recognition before
+  // releasing any payment allowance or posting a second expense.
+  for (const id of ['54720', '54792', '54878']) {
+    const aggregateId = 'seamless:bill:' + id;
+    const event = await recordIntegrationEvent(base44, {
+      eventType: 'financial.seamless_paid_bill_evidence', aggregateType: 'ledger_group', aggregateId,
+      correlationId: aggregateId, idempotencyKey: aggregateId + ':verified-paid',
+      actorType: 'administrator', actorId: admin.id, status: 'recorded', amount: 0.10,
+      eventData: { provider_bill_id: id, amount: 0.10, paid: true, separately_billed: true,
+        classification: id === '54792' ? 'balance_check_fee' : 'daily_fee_itemization_unverified',
+        recognition_status: 'reconcile_against_prior_postings_before_recognition',
+        source: 'verified Seamless billing, December 2026' },
+    });
+    if (!event) throw new Error('paid_bill_evidence_not_recorded');
   }
   return Response.json({ posted: corrections.map(row => row.id), funds: await readFundsOverview(service) });
 }
