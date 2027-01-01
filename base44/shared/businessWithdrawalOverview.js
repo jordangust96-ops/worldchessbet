@@ -8,6 +8,11 @@ export function withdrawalReviewCents(value) {
   return Math.round(Number(value) * 100);
 }
 
+// Bind the review to the underlying ledger values; a changed balance invalidates it.
+export function ledgerEconomicsSignature(ledger) {
+  return JSON.stringify(['userTotal', 'rhs', 'rollingReserve', 'processorFeeClearing', 'revenue', 'depositFeeRevenue', 'merchantFunding'].map(key => Number.isFinite(ledger?.[key]) ? Math.round(ledger[key] * 100) : null));
+}
+
 export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger, issues }) {
   const providerCash = withdrawalReviewCents(snapshot?.available_balance);
   const liability = Number.isFinite(ledger?.userTotal) ? Math.round(ledger.userTotal * 100) : null;
@@ -18,6 +23,12 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
   const pendingOutgoing = withdrawalReviewCents(review?.pending_outgoing);
   const buffer = withdrawalReviewCents(review?.operating_buffer);
   const fee = withdrawalReviewCents(review?.transfer_fee);
+  const clearing = withdrawalReviewCents(ledger?.processorFeeClearing);
+  const platformRevenue = withdrawalReviewCents(ledger?.revenue);
+  const depositFeeRevenue = withdrawalReviewCents(ledger?.depositFeeRevenue);
+  const uncoveredCosts = withdrawalReviewCents(review?.uncovered_payment_costs);
+  const distributable = withdrawalReviewCents(review?.net_distributable_earnings);
+  const grossRevenue = platformRevenue != null && depositFeeRevenue != null ? platformRevenue + depositFeeRevenue : null;
   const fresh = (date) => {
     const age = Date.parse(checkedAt) - Date.parse(date);
     return age >= 0 && age <= WITHDRAWAL_REVIEW_MAX_AGE_MS;
@@ -49,10 +60,19 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
       blockers.push('Confirm that Seamless has no unresolved outgoing payments or refunds.');
     }
     if (buffer == null || fee == null) blockers.push('Confirm the operating buffer and transfer fee.');
+    if (review.economics_review_version !== 1 || review.billing_reconciled !== true || uncoveredCosts == null || distributable == null) {
+      blockers.push('Reconcile separately billed Seamless costs and confirm net distributable earnings before withdrawing.');
+    }
+    if (review.ledger_signature !== ledgerEconomicsSignature(ledger)) {
+      blockers.push('Ledger obligations changed since the funds review; record a new review.');
+    }
+  }
+  if (clearing == null || grossRevenue == null) {
+    blockers.push('Payment-fee clearing or earned revenue could not be verified.');
   }
 
   const safeAmount = blockers.length === 0 && providerCash != null && liability != null
-    ? Math.max(0, providerCash - liability - buffer - fee) / 100
+    ? Math.max(0, Math.min(providerCash - liability - clearing - uncoveredCosts - buffer - fee, distributable, grossRevenue)) / 100
     : null;
 
   return {
@@ -60,6 +80,10 @@ export function businessWithdrawalOverview({ snapshot, review, checkedAt, ledger
     player_liability: liability == null ? null : liability / 100,
     coverage_margin: providerCash == null || liability == null ? null : (providerCash - liability) / 100,
     ledger_reserve: reserve == null ? null : reserve / 100,
+    processor_fee_clearing: clearing == null ? null : clearing / 100,
+    gross_platform_revenue: platformRevenue == null ? null : platformRevenue / 100,
+    deposit_fee_revenue: depositFeeRevenue == null ? null : depositFeeRevenue / 100,
+    merchant_bank_funding: ledger?.merchantFunding ?? null,
     safe_amount: safeAmount,
     checked_at: snapshot?.as_of || null,
     valid_until: safeAmount == null ? null : new Date(
