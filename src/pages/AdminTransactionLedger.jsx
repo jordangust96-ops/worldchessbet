@@ -401,6 +401,8 @@ const reviewFields = [
   ["pending_outgoing", "Pending outgoing payments and refunds"],
   ["operating_buffer", "Operating buffer"],
   ["transfer_fee", "Business transfer fee"],
+  ["uncovered_payment_costs", "Uncovered payment costs"],
+  ["net_distributable_earnings", "Verified net distributable earnings"],
 ];
 
 function FundsOverview({ funds, loading, refresh }) {
@@ -434,6 +436,20 @@ function FundsOverview({ funds, loading, refresh }) {
     }
   }
 
+  async function recordDecemberItems() {
+    if (!window.confirm("Record the verified $2.24 Novo-funded reserve transfers and $0.30 paid billing evidence? No cash or player balances will change.")) return;
+    setSaveError("");
+    setSaving(true);
+    try {
+      await invokeAdminFunction("getAdminTransactionLedger", { mode: "post_verified_reserve_corrections", confirm: "NOVO_RESERVE_10047_10051" });
+      await refresh();
+    } catch (error) {
+      setSaveError(error?.response?.data?.error || "Unable to record verified items. Refresh and retry safely.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const money = (value) => value == null ? "—" : formatUsd(value);
   const safe = !loading && !saving && !expired && funds?.safe_amount != null;
   const blockers = expired ? ["The funds check expired. Refresh and review current Seamless balances."] : funds?.blockers || [];
@@ -448,7 +464,12 @@ function FundsOverview({ funds, loading, refresh }) {
         {[
           ["Seamless available", money(funds?.available_cash)],
           ["Owed to players", money(funds?.player_liability)],
-          ["Cash coverage margin", money(funds?.coverage_margin)],
+          ["Cash coverage margin (before costs)", money(funds?.coverage_margin)],
+          ["Restricted rolling reserve (not available)", money(funds?.ledger_reserve)],
+          ["Payment fee allowance held", money(funds?.processor_fee_clearing)],
+          ["Gross platform fees earned", money(funds?.gross_platform_revenue)],
+          ["Deposit fee revenue (before bills)", money(funds?.deposit_fee_revenue)],
+          ["Net merchant bank funding (not revenue)", money(funds?.merchant_bank_funding)],
           ["Safe business withdrawal", loading || saving ? "Checking…" : safe ? money(funds.safe_amount) : "Review required"],
         ].map(([label, value]) => (
           <div key={label} className="rounded-lg bg-black/30 px-3 py-2.5">
@@ -468,15 +489,22 @@ function FundsOverview({ funds, loading, refresh }) {
       </p>
       {safe && (
         <p className="mt-1 text-xs text-white/55">
-          Keeps {money(funds.review.operating_buffer)} as an operating buffer and covers the {money(funds.review.transfer_fee)} transfer fee.
+          Protects player funds, {money(funds.processor_fee_clearing)} in payment-fee allowance, {money(funds.review.uncovered_payment_costs)} in additional payment costs, {money(funds.review.operating_buffer)} operating buffer and {money(funds.review.transfer_fee)} transfer fee. Restricted reserves are already outside available cash. Withdrawals are also capped by verified net earnings.
         </p>
       )}
+      {funds?.december_items_recorded === false && (
+        <div className="mt-3 rounded-lg border border-white/10 p-3 text-xs text-white/70">
+          <p>December audit: two verified Novo-funded reserve transfers (#10047 and #10051), $2.24 total; three separately paid $0.10 bills (#54720, #54792, #54878). Record the transfers and billing evidence without changing available cash or recognizing an expense twice.</p>
+          <button type="button" onClick={recordDecemberItems} disabled={saving || loading} className="mt-2 rounded-md bg-[#C9A84C] px-3 py-2 font-semibold text-black disabled:opacity-50">Record verified December items</button>
+        </div>
+      )}
+      {funds?.december_items_recorded === true && <p className="mt-2 text-xs text-white/55">December reserve corrections and paid billing evidence recorded; verify prior fee recognition before releasing allowances.</p>}
       <details className="mt-3 border-t border-white/10 pt-3">
         <summary className="cursor-pointer text-sm font-semibold text-[#C9A84C]">Record a funds review</summary>
         <form key={funds?.review?.checked_at || "new-review"} onSubmit={saveReview} className="mt-3 space-y-3">
           <p className="text-xs leading-5 text-white/60">
             Enter balances from the current Seamless dashboard. Check for pending refunds as well as outgoing payments.
-            Include expected payout, return, and operating costs in the buffer after accounting for amounts already covered.
+            Payment clearing is automatically protected. Enter only additional payment costs not covered by that allowance or already deducted from available cash. Include other business obligations in the operating buffer without duplicating these costs. Net distributable earnings must be reconciled after actual expenses (including the monthly subscription) and prior owner withdrawals; enter zero if none. Do not include merchant funding or restricted reserves.
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             {reviewFields.map(([key, label]) => (
@@ -488,11 +516,19 @@ function FundsOverview({ funds, loading, refresh }) {
               </label>
             ))}
           </div>
-          {saveError && <p className="text-xs text-red-300" role="alert">{saveError}</p>}
+          <label className="grid gap-1 text-xs text-white/70">
+            Billing and bank reconciliation evidence (bill IDs, statement dates, prior postings)
+            <textarea name="billing_evidence" minLength={10} maxLength={1000} required className="min-h-16 w-full rounded-md border border-white/15 bg-[#111] p-2 text-sm text-white" />
+          </label>
+          <label className="flex items-start gap-2 text-xs text-white/70">
+            <input name="billing_reconciled" type="checkbox" required className="mt-0.5" />
+            I reconciled fees, refunds, returns, reserves, prior withdrawals and operating costs against the provider and bank evidence, without double-counting.
+          </label>
           <button type="submit" disabled={saving}
             className="rounded-md bg-[#C9A84C] px-3 py-2 text-xs font-semibold text-black disabled:opacity-50">Save review</button>
         </form>
       </details>
+      {saveError && <p className="mt-2 text-xs text-red-300" role="alert">{saveError}</p>}
     </section>
   );
 }
