@@ -463,6 +463,7 @@ function FundsOverview({ funds, loading, refresh }) {
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
           ["Seamless available", money(funds?.available_cash)],
+          ["Pending Seamless cash (not available)", money(funds?.pending_cash)],
           ["Owed to players", money(funds?.player_liability)],
           ["Cash coverage margin (before costs)", money(funds?.coverage_margin)],
           ["Restricted rolling reserve (not available)", money(funds?.ledger_reserve)],
